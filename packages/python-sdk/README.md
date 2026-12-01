@@ -23,7 +23,7 @@ result = client.dispatch(
 )
 
 print(f"Status: {result.success}")
-print(f"Consensus Confidence: {result.confidence_score * 100}%")
+print(result.success, result.final_synthesis)
 print(f"Synthesized Tools: {result.synthesized_tools}")
 print(f"Latency: {result.execution_time_ms}ms")
 ```

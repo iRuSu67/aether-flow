@@ -112,8 +112,8 @@
         <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-400">Microkernel Telemetry</h3>
         <div class="grid grid-cols-2 gap-3 text-center font-mono">
           <div class="bg-gray-900/80 p-3 rounded-lg border border-gray-800">
-            <div id="statConfidence" class="text-xl font-bold text-teal-400">96.8%</div>
-            <div class="text-[11px] text-gray-400 mt-0.5">Consensus Score</div>
+            <div id="statGoalStatus" class="text-xl font-bold text-teal-400">—</div>
+            <div class="text-[11px] text-gray-400 mt-0.5">Last goal</div>
           </div>
           <div class="bg-gray-900/80 p-3 rounded-lg border border-gray-800">
             <div id="statLatency" class="text-xl font-bold text-indigo-400">128ms</div>
@@ -422,7 +422,8 @@
           body: JSON.stringify({ goal })
         });
         const data = await res.json();
-        document.getElementById('statConfidence').innerText = `${(data.confidenceScore * 100).toFixed(1)}%`;
+        document.getElementById('statGoalStatus').innerText = res.ok && data.success ? 'Completed' : 'Failed';
+        if (!res.ok) throw new Error(data.error || 'Dispatch failed');
         document.getElementById('statLatency').innerText = `${data.executionTimeMs.toFixed(0)}ms`;
         await loadTools();
       } catch (err) {

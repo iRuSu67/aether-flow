@@ -5,6 +5,12 @@ All notable changes to the AetherFlow project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- The SDK and CLI select the same provider and use credentials specific to that provider.
+- Kernel startup telemetry records the provider and model. API keys stay out of event history.
+- A failed execution step stops the plan. The SDK returns `success: false` and the CLI exits with a failure status. Consumers should use the goal status and step details in place of the removed `confidenceScore` field.
+
 ## [0.2.0] - 2026-11-02
 
 ### Added

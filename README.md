@@ -3,7 +3,9 @@
 [![CI](https://github.com/iRuSu67/aether-flow/actions/workflows/ci.yml/badge.svg)](https://github.com/iRuSu67/aether-flow/actions)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-blue.svg)](LICENSE)
 
-AetherFlow lets an LLM write a small JavaScript tool when it needs one, then runs that tool inside a locked-down Docker container. If the code fails, the error goes back to the model for another try. Tools that work get saved, so the next similar task can reuse them.
+AetherFlow is a TypeScript runtime for testing a practical question: **when does giving a language model executable tools improve its answers?** It runs generated JavaScript in Docker, returns execution errors to the model for repair, and can reuse a successful tool on related inputs.
+
+In a single-model benchmark covering 15 tasks, direct answers passed **36 of 45 trials**. Generated code with retries passed **41 of 45**. Two sequence-alignment tasks accounted for the entire gain. The repository includes the [per-task results](#what-this-does-and-doesnt-show), [raw run data](eval/results/2026-10-30.json), and [deterministic checkers](packages/eval/src/tasks/checkers).
 
 Condensed from one real run against gemini-3.5-flash-lite (`npm run demo`). The full output is in [docs/demo-output.txt](docs/demo-output.txt).
 
@@ -97,7 +99,7 @@ const result = await sandbox.execute(toolCode, { numbers: [1, 2, 3, 4, 5] });
 ## Connecting to your AI application
 
 ### Supported AI Providers
-AetherFlow auto-detects whatever API key is in your environment or `.env` file:
+The SDK reads provider settings from the process environment. The CLI also loads the project’s `.env` file. Set `provider` in the SDK or `PROVIDER` in the environment to choose explicitly when several keys are configured.
 
 | Provider | Popular Models | Auto-Detected Variable | Config `provider` |
 | :--- | :--- | :--- | :---: |
@@ -133,6 +135,7 @@ const res = await kernel.executeGoal(
   'Analyze quarterly revenue metrics and calculate 3-year rolling CAGR'
 );
 
+if (!res.success) throw new Error(res.finalSynthesis);
 console.log('Answer:', res.finalSynthesis);
 console.log('Tools created and saved:', res.synthesizedTools);
 ```

@@ -13,7 +13,7 @@ async function run() {
   console.log('\nSwarm Output:');
   console.log('Goal Status:', execution.success ? 'SUCCESS' : 'FAILED');
   console.log('Synthesized Tools:', execution.synthesizedTools);
-  console.log('Hegelian Consensus Score:', (execution.confidenceScore * 100) + '%');
+  console.log('Goal status:', execution.success ? 'completed' : 'failed');
 }
 
 run().catch(console.error);

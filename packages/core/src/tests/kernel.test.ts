@@ -172,7 +172,7 @@ test('AetherKernel end-to-end goal execution with plan synthesis and verified ex
   });
 
   assert.equal(res.success, true);
-  assert.ok(res.confidenceScore >= 0.7);
+  assert.ok(res.plan.steps.every(step => step.status === 'completed'));
   assert.ok(res.plan.steps.length >= 3);
   assert.ok(res.traceEventsCount > 0);
 

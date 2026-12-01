@@ -2,10 +2,9 @@ import readline from 'node:readline';
 import {
   AetherKernel,
   CognitiveEvent,
-  AnthropicProvider,
-  GeminiProvider,
-  OpenAIProvider,
-  MockProvider,
+  createProvider,
+  resolveProvider,
+  type ProviderId,
 } from '@aether-flow/core';
 
 // Automatically load local .env if present
@@ -15,151 +14,13 @@ if (typeof process.loadEnvFile === 'function') {
   } catch {}
 }
 
-function formatSimpleModelName(model: string): string {
-  const m = (model || '').trim().toLowerCase();
-  if (m.includes('gemini')) {
-    if (m.includes('2.0')) return 'gemini 2.0 flash';
-    if (m.includes('1.5-pro')) return 'gemini 1.5 pro';
-    if (m.includes('1.5')) return 'gemini 1.5 flash';
-    if (m.includes('3.5') || m.includes('flash')) return 'gemini 3.5 flash';
-    return 'gemini';
-  }
-  // Claude models - include family and version number (e.g. "claude sonnet 5.5", "claude fable 5")
-  if (m.includes('claude') || m.includes('fable') || m.includes('mythos') || m.includes('anthropic') || m.includes('sonnet') || m.includes('haiku')) {
-    let family = 'fable';
-    if (m.includes('sonnet')) family = 'sonnet';
-    else if (m.includes('haiku')) family = 'haiku';
-    else if (m.includes('opus')) family = 'opus';
-    else if (m.includes('fable')) family = 'fable';
-    else if (m.includes('mythos')) family = 'mythos';
-
-    let version = '';
-    const dotMatch = m.match(/\b\d+\.\d+\b/);
-    if (dotMatch) {
-      version = dotMatch[0];
-    } else {
-      const dashMatch = m.match(/(?:claude-)?(\d+)-(\d+)/);
-      if (dashMatch) {
-        version = dashMatch[1] + '.' + dashMatch[2];
-      } else {
-        const singleMatch = m.match(/\b(\d+)\b/);
-        if (singleMatch) {
-          version = singleMatch[1];
-        }
-      }
-    }
-
-    return version ? `claude ${family} ${version}` : `claude ${family}`;
-  }
-  if (m.includes('gpt') || m.includes('openai') || m.startsWith('o1') || m.startsWith('o3')) {
-    if (m.includes('4o-mini')) return 'gpt-4o mini';
-    if (m.includes('4o')) return 'gpt-4o';
-    if (m.includes('o1-mini')) return 'o1 mini';
-    if (m.includes('o1')) return 'o1';
-    if (m.includes('o3-mini')) return 'o3 mini';
-    if (m.includes('o3')) return 'o3';
-    return m.replace(/-/g, ' ');
-  }
-  if (m.includes('deepseek')) {
-    if (m.includes('r1')) return 'deepseek r1';
-    if (m.includes('coder')) return 'deepseek coder';
-    return 'deepseek';
-  }
-  if (m.includes('llama')) {
-    if (m.includes('3.3')) return 'llama 3.3';
-    if (m.includes('3.2')) return 'llama 3.2';
-    if (m.includes('3.1')) return 'llama 3.1';
-    return 'llama';
-  }
-  if (m.includes('simulation') || m.includes('mock')) return 'offline simulation';
-  return model.replace(/[-_]/g, ' ');
-}
-
-function detectActiveProvider(): { provider: any; model: string; displayName: string; isLive: boolean } {
-  if (process.env.PROVIDER) {
-    return {
-      provider: process.env.PROVIDER,
-      model: process.env.MODEL || 'default',
-      displayName: process.env.PROVIDER.toUpperCase(),
-      isLive: true,
-    };
-  }
-  if (process.env.ANTHROPIC_API_KEY) {
-    return {
-      provider: 'anthropic',
-      model: process.env.ANTHROPIC_MODEL || process.env.MODEL || 'claude-fable-5',
-      displayName: 'Anthropic Claude',
-      isLive: true,
-    };
-  }
-  if (process.env.OPENAI_API_KEY && !process.env.GEMINI_API_KEY) {
-    return {
-      provider: 'openai',
-      model: process.env.OPENAI_MODEL || process.env.MODEL || 'gpt-4o-mini',
-      displayName: 'OpenAI',
-      isLive: true,
-    };
-  }
-  if (process.env.DEEPSEEK_API_KEY) {
-    return {
-      provider: 'deepseek',
-      model: process.env.DEEPSEEK_MODEL || process.env.MODEL || 'deepseek-chat',
-      displayName: 'DeepSeek',
-      isLive: true,
-    };
-  }
-  if (process.env.GROQ_API_KEY) {
-    return {
-      provider: 'groq',
-      model: process.env.GROQ_MODEL || process.env.MODEL || 'llama-3.3-70b-versatile',
-      displayName: 'Groq',
-      isLive: true,
-    };
-  }
-  if (process.env.OLLAMA_BASE_URL) {
-    return {
-      provider: 'ollama',
-      model: process.env.OLLAMA_MODEL || process.env.MODEL || 'llama3.2',
-      displayName: 'Ollama (Local)',
-      isLive: true,
-    };
-  }
-  if (process.env.GEMINI_API_KEY) {
-    return {
-      provider: 'gemini',
-      model: process.env.GEMINI_MODEL || process.env.MODEL || 'gemini-3.5-flash-lite',
-      displayName: 'Google Gemini',
-      isLive: true,
-    };
-  }
-  return {
-    provider: 'mock',
-    model: 'simulation-engine',
-    displayName: 'Offline Simulation Engine',
-    isLive: false,
-  };
-}
-
-const detected = detectActiveProvider();
-const activeProvider = detected.provider;
-const activeModel = detected.model;
-const hasKey = detected.isLive;
-
 export async function startRepl() {
-  const kernel = new AetherKernel({
-    provider: activeProvider,
-    apiKey:
-      process.env.ANTHROPIC_API_KEY ||
-      process.env.OPENAI_API_KEY ||
-      process.env.DEEPSEEK_API_KEY ||
-      process.env.GROQ_API_KEY ||
-      process.env.GEMINI_API_KEY,
-    modelName: activeModel,
-    enableJitTools: true,
-  });
-
+  const { provider, model: activeModel } = resolveProvider();
+  const kernel = new AetherKernel({ provider, modelName: activeModel });
+  let currentProvider = provider;
+  const hasKey = provider !== 'mock';
   const modeBadge = hasKey
-    ? `\x1b[32m[${formatSimpleModelName(activeModel)}]\x1b[0m`
+    ? `\x1b[32m[${activeModel}]\x1b[0m`
     : `\x1b[33m[offline simulation]\x1b[0m`;
 
   console.log('\x1b[36m\x1b[1m');
@@ -233,7 +94,7 @@ export async function startRepl() {
   }
 
   function getPromptString(): string {
-    return `\x1b[35m\x1b[1maether\x1b[0m \x1b[2m[${formatSimpleModelName(kernel.getModel())}]\x1b[0m\x1b[1m>\x1b[0m `;
+    return `\x1b[35m\x1b[1maether\x1b[0m \x1b[2m[${kernel.getModel()}]\x1b[0m\x1b[1m>\x1b[0m `;
   }
 
   const rl = readline.createInterface({
@@ -277,7 +138,7 @@ export async function startRepl() {
     }
 
     // Inspect or switch models
-    if (input.startsWith('/model')) {
+    if (input === '/model' || input.startsWith('/model ')) {
       const targetModel = input.slice(6).trim();
       if (!targetModel) {
         printModelStatus(kernel);
@@ -287,19 +148,18 @@ export async function startRepl() {
 
       // Check which provider this model belongs to:
       const lower = targetModel.toLowerCase();
-      let matchedProvider = 'gemini';
-      let requiredKey = 'GEMINI_API_KEY';
-      let isKeyAvailable = Boolean(process.env.GEMINI_API_KEY);
-
-      if (
+      let matchedProvider: ProviderId = currentProvider;
+      if (lower === 'simulation-engine') {
+        matchedProvider = 'mock';
+      } else if (lower.includes(':')) {
+        matchedProvider = 'ollama';
+      } else if (
         lower.includes('claude') ||
         lower.includes('fable') ||
         lower.includes('mythos') ||
         lower.includes('anthropic')
       ) {
         matchedProvider = 'anthropic';
-        requiredKey = 'ANTHROPIC_API_KEY';
-        isKeyAvailable = Boolean(process.env.ANTHROPIC_API_KEY);
       } else if (
         lower.includes('gpt') ||
         lower.includes('o1') ||
@@ -308,51 +168,25 @@ export async function startRepl() {
         lower.includes('davinci')
       ) {
         matchedProvider = 'openai';
-        requiredKey = 'OPENAI_API_KEY';
-        isKeyAvailable = Boolean(process.env.OPENAI_API_KEY);
       } else if (lower.includes('deepseek')) {
         matchedProvider = 'deepseek';
-        requiredKey = 'DEEPSEEK_API_KEY';
-        isKeyAvailable = Boolean(process.env.DEEPSEEK_API_KEY);
-      } else if (lower.includes('groq')) {
+      } else if (lower.includes('groq') || lower.includes('llama-3.3-70b')) {
         matchedProvider = 'groq';
-        requiredKey = 'GROQ_API_KEY';
-        isKeyAvailable = Boolean(process.env.GROQ_API_KEY);
-      } else if (lower.includes('ollama') || lower.includes('qwen') || lower.includes('mistral')) {
+      } else if (lower.includes('llama') || lower.includes('ollama') || lower.includes('qwen') || lower.includes('mistral')) {
         matchedProvider = 'ollama';
-        requiredKey = 'OLLAMA_BASE_URL';
-        isKeyAvailable = true;
       } else if (lower.includes('gemini')) {
         matchedProvider = 'gemini';
-        requiredKey = 'GEMINI_API_KEY';
-        isKeyAvailable = Boolean(process.env.GEMINI_API_KEY);
       }
 
-      // Automatically switch the provider instance to match the model
-      if (matchedProvider === 'anthropic') {
-        kernel.setProvider(new AnthropicProvider(process.env.ANTHROPIC_API_KEY, targetModel));
-      } else if (matchedProvider === 'openai') {
-        kernel.setProvider(new OpenAIProvider(process.env.OPENAI_API_KEY, targetModel));
-      } else if (matchedProvider === 'deepseek') {
-        kernel.setProvider(
-          new OpenAIProvider(process.env.DEEPSEEK_API_KEY, targetModel, 'https://api.deepseek.com/v1')
-        );
-      } else if (matchedProvider === 'groq') {
-        kernel.setProvider(
-          new OpenAIProvider(process.env.GROQ_API_KEY, targetModel, 'https://api.groq.com/openai/v1')
-        );
-      } else if (matchedProvider === 'ollama') {
-        kernel.setProvider(
-          new OpenAIProvider(
-            'ollama',
-            targetModel,
-            process.env.OLLAMA_BASE_URL || 'http://localhost:11434/v1'
-          )
-        );
-      } else if (matchedProvider === 'gemini') {
-        kernel.setProvider(new GeminiProvider(process.env.GEMINI_API_KEY, targetModel));
+      if (matchedProvider === 'mock' && lower !== 'simulation-engine') {
+        console.log('Select a provider with PROVIDER before using a custom model in offline mode.');
+        rl.prompt();
+        return;
       }
-
+      const requiredKey = matchedProvider.toUpperCase() + '_API_KEY';
+      const isKeyAvailable = matchedProvider === 'mock' || matchedProvider === 'ollama' || Boolean(process.env[requiredKey]);
+      currentProvider = matchedProvider;
+      kernel.setProvider(createProvider({ provider: matchedProvider, modelName: targetModel }));
       kernel.setModel(targetModel);
       rl.setPrompt(getPromptString());
 
@@ -361,10 +195,10 @@ export async function startRepl() {
         console.log(
           `\x1b[2mSwitched model to "${targetModel}" (${kernel.provider.name}), but live calls require ${requiredKey}.\x1b[0m`
         );
-        console.log(`\x1b[2mType /model to see which providers are currently online!\x1b[0m\n`);
+        console.log(`\x1b[2mType /model to see which providers are configured.\x1b[0m\n`);
       } else {
         console.log(
-          `\n\x1b[32m✔ Active model:\x1b[0m \x1b[1m${formatSimpleModelName(targetModel)}\x1b[0m\n`
+          `\n\x1b[32m✔ Active model:\x1b[0m \x1b[1m${targetModel}\x1b[0m\n`
         );
       }
 
@@ -485,7 +319,20 @@ export async function startRepl() {
 
     // Default: Dispatch natural language goal to multi-agent kernel
     console.log(`\x1b[33mDispatching goal to multi-agent engine...\x1b[0m`);
-    const res = await kernel.executeGoal(input);
+    let res;
+    try {
+      res = await kernel.executeGoal(input);
+    } catch (error) {
+      console.error('Goal failed: ' + (error instanceof Error ? error.message : String(error)));
+      rl.prompt();
+      return;
+    }
+
+    if (!res.success) {
+      console.error('Goal failed: ' + res.finalSynthesis);
+      rl.prompt();
+      return;
+    }
 
     // Print execution steps
     console.log('\n\x1b[1m\x1b[36m──────────────── Execution Steps ────────────────\x1b[0m');
@@ -515,7 +362,7 @@ export async function startRepl() {
     console.log(`\x1b[1m${answerStr}\x1b[0m`);
     console.log('\x1b[1m\x1b[32m══════════════════════════════════════════════════════════════\x1b[0m');
     console.log(
-      `\x1b[2mConsensus Score: ${(res.confidenceScore * 100).toFixed(1)}% | Time: ${res.executionTimeMs.toFixed(1)}ms | Tools: ${res.synthesizedTools.length > 0 ? res.synthesizedTools.join(', ') : 'standard'}\x1b[0m\n`
+      `\x1b[2mTime: ${res.executionTimeMs.toFixed(1)}ms | Tools: ${res.synthesizedTools.length > 0 ? res.synthesizedTools.join(', ') : 'standard'}\x1b[0m\n`
     );
 
     rl.prompt();
@@ -560,7 +407,7 @@ function printModelStatus(kernel: AetherKernel) {
     {
       name: 'Ollama (Local)',
       keyEnv: 'OLLAMA_BASE_URL',
-      hasKey: Boolean(process.env.OLLAMA_BASE_URL || true),
+      hasKey: Boolean(process.env.OLLAMA_BASE_URL),
       models: 'llama3.2, qwen2.5-coder, mistral, deepseek-r1:8b',
     },
     {
@@ -582,8 +429,8 @@ function printModelStatus(kernel: AetherKernel) {
   for (const p of providers) {
     const isOnline = p.hasKey;
     const statusText = isOnline
-      ? `\x1b[32m[ONLINE]\x1b[0m`
-      : `\x1b[31m[NO KEY]\x1b[0m \x1b[2m(${p.keyEnv})\x1b[0m`;
+      ? `\x1b[32m[CONFIGURED]\x1b[0m`
+      : `\x1b[31m[UNSET]\x1b[0m \x1b[2m(${p.keyEnv})\x1b[0m`;
 
     const isActive =
       currentModel &&
@@ -644,7 +491,7 @@ function printReplHelp() {
   \x1b[1mQuick Examples Menu:\x1b[0m Type \x1b[33m/examples\x1b[0m to see 5 ready-to-run scenarios.
 
 \x1b[1mSLASH COMMANDS (Press Tab to auto-complete):\x1b[0m
-  • \x1b[32m/model\x1b[0m                        Show all models, providers, and their [ONLINE]/OFFLINE status
+  • \x1b[32m/model\x1b[0m                        Show all models, providers, and their configuration status
   • \x1b[32m/model <name>\x1b[0m                 Switch to ANY model (e.g. /model claude-fable-5, /model gpt-4o)
   • \x1b[32m/tools\x1b[0m                        Show all currently registered tools on the shelf
   • \x1b[32m/code <toolName>\x1b[0m              Inspect the real JavaScript code the AI wrote

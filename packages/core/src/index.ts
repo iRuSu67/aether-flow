@@ -7,6 +7,7 @@ export * from './types.js';
 export * from './kernel/CognitiveBus.js';
 export * from './kernel/AetherKernel.js';
 export * from './providers/ModelProvider.js';
+export * from './providers/provider-config.js';
 export * from './providers/MockProvider.js';
 export * from './providers/GeminiProvider.js';
 export * from './providers/OpenAIProvider.js';

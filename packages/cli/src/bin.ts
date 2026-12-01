@@ -21,100 +21,6 @@ const c = {
   blue: (s: string) => `\x1b[34m${s}\x1b[0m`,
 };
 
-function formatSimpleModelName(model: string): string {
-  const m = (model || '').trim().toLowerCase();
-  if (m.includes('gemini')) {
-    if (m.includes('2.0')) return 'gemini 2.0 flash';
-    if (m.includes('1.5-pro')) return 'gemini 1.5 pro';
-    if (m.includes('1.5')) return 'gemini 1.5 flash';
-    if (m.includes('3.5') || m.includes('flash')) return 'gemini 3.5 flash';
-    return 'gemini';
-  }
-  // Claude models - include family and version number (e.g. "claude sonnet 5.5", "claude fable 5")
-  if (m.includes('claude') || m.includes('fable') || m.includes('mythos') || m.includes('anthropic') || m.includes('sonnet') || m.includes('haiku')) {
-    let family = 'fable';
-    if (m.includes('sonnet')) family = 'sonnet';
-    else if (m.includes('haiku')) family = 'haiku';
-    else if (m.includes('opus')) family = 'opus';
-    else if (m.includes('fable')) family = 'fable';
-    else if (m.includes('mythos')) family = 'mythos';
-
-    let version = '';
-    const dotMatch = m.match(/\b\d+\.\d+\b/);
-    if (dotMatch) {
-      version = dotMatch[0];
-    } else {
-      const dashMatch = m.match(/(?:claude-)?(\d+)-(\d+)/);
-      if (dashMatch) {
-        version = dashMatch[1] + '.' + dashMatch[2];
-      } else {
-        const singleMatch = m.match(/\b(\d+)\b/);
-        if (singleMatch) {
-          version = singleMatch[1];
-        }
-      }
-    }
-
-    return version ? `claude ${family} ${version}` : `claude ${family}`;
-  }
-  if (m.includes('gpt') || m.includes('openai') || m.startsWith('o1') || m.startsWith('o3')) {
-    if (m.includes('4o-mini')) return 'gpt-4o mini';
-    if (m.includes('4o')) return 'gpt-4o';
-    if (m.includes('o1-mini')) return 'o1 mini';
-    if (m.includes('o1')) return 'o1';
-    if (m.includes('o3-mini')) return 'o3 mini';
-    if (m.includes('o3')) return 'o3';
-    return m.replace(/-/g, ' ');
-  }
-  if (m.includes('deepseek')) {
-    if (m.includes('r1')) return 'deepseek r1';
-    if (m.includes('coder')) return 'deepseek coder';
-    return 'deepseek';
-  }
-  if (m.includes('llama')) {
-    if (m.includes('3.3')) return 'llama 3.3';
-    if (m.includes('3.2')) return 'llama 3.2';
-    if (m.includes('3.1')) return 'llama 3.1';
-    return 'llama';
-  }
-  if (m.includes('simulation') || m.includes('mock')) return 'offline simulation';
-  return model.replace(/[-_]/g, ' ');
-}
-
-function detectActiveProvider(): { provider: any; model: string; displayName: string; isLive: boolean } {
-  if (process.env.PROVIDER) {
-    return {
-      provider: process.env.PROVIDER,
-      model: process.env.MODEL || 'default',
-      displayName: process.env.PROVIDER.toUpperCase(),
-      isLive: true,
-    };
-  }
-  if (process.env.ANTHROPIC_API_KEY) {
-    return { provider: 'anthropic', model: process.env.ANTHROPIC_MODEL || 'claude-3-5-sonnet', displayName: 'Anthropic Claude', isLive: true };
-  }
-  if (process.env.OPENAI_API_KEY && !process.env.GEMINI_API_KEY) {
-    return { provider: 'openai', model: process.env.OPENAI_MODEL || 'gpt-4o-mini', displayName: 'OpenAI', isLive: true };
-  }
-  if (process.env.DEEPSEEK_API_KEY) {
-    return { provider: 'deepseek', model: 'deepseek-chat', displayName: 'DeepSeek', isLive: true };
-  }
-  if (process.env.GROQ_API_KEY) {
-    return { provider: 'groq', model: 'llama-3.3-70b-versatile', displayName: 'Groq', isLive: true };
-  }
-  if (process.env.OLLAMA_BASE_URL) {
-    return { provider: 'ollama', model: 'llama3.2', displayName: 'Ollama (Local)', isLive: true };
-  }
-  if (process.env.GEMINI_API_KEY) {
-    return { provider: 'gemini', model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite', displayName: 'Google Gemini', isLive: true };
-  }
-  return { provider: 'mock', model: 'simulation', displayName: 'Offline Simulation Engine', isLive: false };
-}
-const detected = detectActiveProvider();
-const activeProvider = detected.provider;
-const activeModel = detected.model;
-const hasKey = detected.isLive;
-
 const BANNER = `
 ${c.cyan('   ___        __  __              _____ _                 ')}
 ${c.cyan('  / _ \\____  / /_/ /_  ___  _____/ __/ (_)___ _    __     ')}
@@ -183,14 +89,8 @@ ${c.bold('EXAMPLES WHAT TO TYPE:')}
 
 async function runGoal(goal: string) {
   console.log(c.bold(`Target Goal:`), c.cyan(goal));
-  console.log(c.dim(`Initializing AetherFlow microkernel [${hasKey ? c.green(formatSimpleModelName(activeModel)) : c.yellow('offline simulation')}]...\n`));
-
-  const kernel = new AetherKernel({
-    provider: activeProvider,
-    apiKey: process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY,
-    modelName: activeModel,
-    enableJitTools: true,
-  });
+  const kernel = new AetherKernel();
+  console.log(c.dim('Initializing AetherFlow with ' + kernel.provider.name + ' [' + kernel.getModel() + ']'));
 
   kernel.bus.subscribe((event: CognitiveEvent) => {
     const timestamp = c.dim(`[${new Date(event.timestamp).toLocaleTimeString()}]`);
@@ -222,17 +122,16 @@ async function runGoal(goal: string) {
     }
   }
 
-  console.log('\n' + c.green('✔ Goal Execution Complete'));
+  if (!res.success) process.exitCode = 1;
   console.log(c.dim('----------------------------------------------------'));
-  console.log(`${c.bold('Status:')}             ${c.green('SUCCESS')}`);
-  console.log(`${c.bold('Confidence Score:')}   ${c.yellow((res.confidenceScore * 100).toFixed(1) + '%')}`);
+  console.log(`${c.bold('Status:')}             ${res.success ? c.green('SUCCESS') : c.red('FAILED')}`);
   console.log(`${c.bold('Execution Time:')}     ${c.cyan(res.executionTimeMs.toFixed(1) + 'ms')}`);
   console.log(`${c.bold('Synthesized Tools:')} ${res.synthesizedTools.length > 0 ? c.magenta(res.synthesizedTools.join(', ')) : c.dim('None (used standard tools)')}`);
   console.log(`${c.bold('Cognitive Events:')}  ${c.cyan(String(res.traceEventsCount))}`);
   console.log(c.dim('----------------------------------------------------'));
 
   console.log('\n' + c.bold(c.cyan('════════════════════════════════════════════════════════')));
-  console.log(c.bold(c.green('FINAL RESULT / ANSWER:')));
+  console.log(c.bold(res.success ? c.green('FINAL RESULT / ANSWER:') : c.red('FAILURE DETAILS:')));
   console.log(c.bold(c.cyan('════════════════════════════════════════════════════════')));
   let answerStr = res.finalSynthesis;
   try {
@@ -249,11 +148,7 @@ async function runSynth(toolName: string, purpose: string) {
   console.log(c.bold(`Synthesizing JIT Tool:`), c.cyan(toolName));
   console.log(c.dim(`Purpose: ${purpose}\n`));
 
-  const kernel = new AetherKernel({
-    provider: activeProvider,
-    apiKey: process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY,
-    modelName: activeModel,
-  });
+  const kernel = new AetherKernel();
 
   const result = await kernel.synthesizeTool({
     toolName,

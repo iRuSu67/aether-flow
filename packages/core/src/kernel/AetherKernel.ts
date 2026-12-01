@@ -1,3 +1,4 @@
+import { createProvider, resolveProvider } from '../providers/provider-config.js';
 import { ArchitectAgent } from '../agents/ArchitectAgent.js';
 import { CriticAgent } from '../agents/CriticAgent.js';
 import { ExecutorAgent } from '../agents/ExecutorAgent.js';
@@ -7,11 +8,7 @@ import { SecurityFirewall } from '../guardrails/SecurityFirewall.js';
 import { KnowledgeGraph } from '../memory/KnowledgeGraph.js';
 import { SkillRegistry } from '../memory/SkillRegistry.js';
 import { VectorMemory } from '../memory/VectorMemory.js';
-import { GeminiProvider } from '../providers/GeminiProvider.js';
-import { MockProvider } from '../providers/MockProvider.js';
 import { ModelProvider } from '../providers/ModelProvider.js';
-import { OpenAIProvider } from '../providers/OpenAIProvider.js';
-import { AnthropicProvider } from '../providers/AnthropicProvider.js';
 import { CheckpointEngine, SwarmCheckpoint } from '../storage/CheckpointEngine.js';
 import { TelemetryServer } from '../telemetry/WebSocketServer.js';
 import { ASTVerifier } from '../tools/ASTVerifier.js';
@@ -31,7 +28,6 @@ export interface KernelExecutionResult {
   goal: string;
   success: boolean;
   finalSynthesis: string;
-  confidenceScore: number;
   plan: ExecutionPlan;
   synthesizedTools: string[];
   executionTimeMs: number;
@@ -74,7 +70,6 @@ export class AetherKernel {
     this.config = {
       enableJitTools: true,
       sandboxTimeoutMs: 5000,
-      provider: 'mock',
       ...config,
     };
 
@@ -82,13 +77,10 @@ export class AetherKernel {
     this.bus = new CognitiveBus();
 
     // 2. Initialize Model Provider
-    if (this.config.provider === 'gemini') {
-      this.provider = new GeminiProvider(this.config.apiKey, this.config.modelName);
-    } else if (this.config.provider === 'openai') {
-      this.provider = new OpenAIProvider(this.config.apiKey, this.config.modelName);
-    } else {
-      this.provider = new MockProvider();
-    }
+    const { provider, model } = resolveProvider(config);
+    this.config.provider = provider;
+    this.config.modelName = model;
+    this.provider = createProvider(this.config);
 
     // 3. Initialize Memory, Knowledge Graph & Web Search
     this.memory = new VectorMemory(64);
@@ -120,7 +112,7 @@ export class AetherKernel {
     // Register built-in tools
     this.registerCoreTools();
 
-    this.bus.emit('kernel:init', { provider: this.provider.name, config: this.config }, 'AetherKernel', 'info');
+    this.bus.emit('kernel:init', { provider: this.provider.name, model: this.getModel() }, 'AetherKernel', 'info');
   }
 
   /**
@@ -251,8 +243,7 @@ export class AetherKernel {
             step.output = await this.executor.runTool(synth.tool.name, { input: goal });
             lastOutput = JSON.stringify(step.output);
           } else {
-            step.output = await this.synthesizer.process(goal, context);
-            lastOutput = typeof step.output === 'string' ? step.output : JSON.stringify(step.output);
+            throw new Error(synth.error || 'Tool synthesis failed');
           }
         } else if (step.agentRole === 'critic') {
           step.output = await this.critic.process(lastOutput || goal, context);
@@ -268,31 +259,34 @@ export class AetherKernel {
       } catch (err) {
         step.status = 'failed';
         step.error = err instanceof Error ? err.message : String(err);
-        this.bus.emit('self_heal:triggered', { stepId: step.id, error: step.error }, 'AetherKernel', 'warn');
+        step.durationMs = performance.now() - stepStart;
+        break;
       }
     }
 
     const executionTimeMs = performance.now() - startTime;
-    const finalSynthesis = lastOutput || `Completed goal execution with ${plan.steps.length} steps.`;
-    const confidenceScore = 0.88;
+    const failedStep = plan.steps.find(step => step.status === 'failed');
+    const success = plan.steps.length > 0 && plan.steps.every(step => step.status === 'completed');
+    const finalSynthesis = success
+      ? lastOutput || 'Completed all planned steps.'
+      : failedStep ? failedStep.title + ': ' + failedStep.error : 'No steps completed.';
 
     this.bus.emit(
-      'goal:completed',
+      success ? 'goal:completed' : 'goal:failed',
       {
         goal,
-        confidenceScore,
+        success,
         synthesizedToolsCount: synthesizedTools.length,
         executionTimeMs,
       },
       'AetherKernel',
-      'success'
+      success ? 'success' : 'error'
     );
 
     return {
       goal,
-      success: true,
+      success,
       finalSynthesis,
-      confidenceScore,
       plan,
       synthesizedTools,
       executionTimeMs,

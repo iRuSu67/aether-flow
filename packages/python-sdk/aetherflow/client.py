@@ -31,7 +31,7 @@ class AetherFlowClient:
                     goal=data.get("goal", goal),
                     success=data.get("success", False),
                     final_synthesis=data.get("finalSynthesis", ""),
-                    confidence_score=data.get("confidenceScore", 0.0),
+                    confidence_score=data.get("confidenceScore"),
                     synthesized_tools=data.get("synthesizedTools", []),
                     execution_time_ms=data.get("executionTimeMs", 0.0),
                     trace_events_count=data.get("traceEventsCount", 0),

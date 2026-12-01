@@ -6,8 +6,9 @@ export class OpenAIProvider implements ModelProvider {
   private baseURL: string;
   private model: string;
 
-  constructor(apiKey?: string, model?: string, baseURL = 'https://api.openai.com/v1') {
-    this.apiKey = apiKey || process.env.OPENAI_API_KEY || '';
+  constructor(apiKey?: string, model?: string, baseURL = 'https://api.openai.com/v1', provider = 'openai') {
+    this.apiKey = apiKey ?? process.env.OPENAI_API_KEY ?? '';
+    this.name = provider === 'openai' ? this.name : provider;
     this.model =
       model ||
       process.env.OPENAI_MODEL ||
@@ -28,7 +29,7 @@ export class OpenAIProvider implements ModelProvider {
   async generateText(request: CompletionRequest): Promise<string> {
     if (!this.apiKey) {
       throw new Error(
-        'OpenAI API key is required. Pass it in config or set OPENAI_API_KEY environment variable.'
+        'An API key is required for ' + this.name + '.'
       );
     }
 

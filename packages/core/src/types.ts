@@ -30,6 +30,7 @@ export interface CognitiveEvent {
     | 'sandbox:output'
     | 'sandbox:error'
     | 'self_heal:triggered'
+    | 'goal:failed'
     | 'goal:completed';
   agent?: string;
   payload: Record<string, unknown>;

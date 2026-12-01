@@ -16,7 +16,7 @@ async function run() {
   );
 
   console.log('\n✅ Research Swarm Completed!');
-  console.log('Synthesized Confidence:', (report.confidenceScore * 100).toFixed(1) + '%');
+  console.log('Goal status:', report.success ? 'completed' : 'failed');
   console.log('Generated Steps:', report.plan.steps.length);
 }
 

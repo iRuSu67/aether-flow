@@ -31,7 +31,7 @@ class ExecutionResult:
     goal: str
     success: bool
     final_synthesis: str
-    confidence_score: float
+    confidence_score: Optional[float]
     synthesized_tools: List[str]
     execution_time_ms: float
     trace_events_count: int
