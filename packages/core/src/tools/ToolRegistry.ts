@@ -55,7 +55,7 @@ export class ToolRegistry {
     // 1. Text Analyzer
     this.register({
       name: 'text_analyzer',
-      description: 'Calculates word count, sentiment metrics, readability and character distribution.',
+      description: 'Counts words and characters and reports average word length.',
       parameters: [
         { name: 'text', type: 'string', description: 'Input text to evaluate', required: true }
       ],
@@ -65,7 +65,7 @@ export class ToolRegistry {
         return {
           wordCount: words.length,
           charCount: text.length,
-          avgWordLength: words.length > 0 ? (text.length / words.length).toFixed(1) : 0,
+          avgWordLength: words.length > 0 ? (words.reduce((count, word) => count + word.length, 0) / words.length).toFixed(1) : 0,
           timestamp: Date.now()
         };
       }
@@ -74,7 +74,7 @@ export class ToolRegistry {
     // 2. Data Sorter & Filter
     this.register({
       name: 'data_filter',
-      description: 'Filters and sorts arrays of objects by key and predicate.',
+      description: 'Returns the records and count, optionally sorted by a field.',
       parameters: [
         { name: 'data', type: 'array', description: 'Array of records', required: true },
         { name: 'sortBy', type: 'string', description: 'Key to sort by' },

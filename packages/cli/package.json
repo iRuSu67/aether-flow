@@ -10,7 +10,8 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
-    "start": "node ./dist/bin.js"
+    "start": "node ./dist/bin.js",
+    "test": "node --test test/cli.test.js"
   },
   "dependencies": {
     "@aether-flow/core": "0.2.0"

@@ -71,6 +71,7 @@ export class TelemetryServer {
         this.unsubscribeBus();
       }
       if (this.wss) {
+        for (const client of this.wss.clients) client.terminate();
         this.wss.close(() => resolve());
       } else {
         resolve();
