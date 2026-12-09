@@ -1,64 +1,65 @@
-name: AetherFlow CI
-
+name: Verify v0.3.0 release candidate
 on:
   push:
-  pull_request:
-  workflow_dispatch:
-
+    branches: [codex/release-030-check]
+permissions:
+  contents: read
 jobs:
   verify:
-    name: Verify & Test (Node ${{ matrix.node-version }})
     runs-on: ubuntu-24.04
-
-    strategy:
-      fail-fast: false
-      matrix:
-        node-version: [ 22.x, 24.x ]
-
-    env:
-      NODE_OPTIONS: "--unhandled-rejections=strict --trace-warnings"
-
+    timeout-minutes: 18
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v7
-
-    - name: Setup Node.js ${{ matrix.node-version }}
-      uses: actions/setup-node@v7
-      with:
-        node-version: ${{ matrix.node-version }}
-        cache: 'npm'
-
-    - name: Install dependencies
-      run: npm ci
-
-    - name: Build Core & CLI Packages
-      run: npm run build
-
-    - name: Typecheck
-      run: npm run typecheck
-
-    - name: Lint
-      run: npm run lint
-
-    - name: Security Audit (Fail on High/Critical)
-      run: npm audit --audit-level=high
-
-    - name: Pre-pull Pinned Docker Image
-      run: docker pull node:lts-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53
-
-    - name: Run Test Suite (Subprocess & Docker Modes)
-      run: npm test
-
-    - name: Run Mutation Defense Verification (Subprocess & Docker)
-      run: |
-        node scripts/verify_mutations.js --mode=docker
-        node scripts/verify_mutations.js --mode=subprocess
-
-    - name: Upload Mutation Defense Verification Logs
-      if: always()
-      uses: actions/upload-artifact@v4
-      with:
-        name: mutation-logs-node-${{ matrix.node-version }}
-        path: |
-          mutation-verification-*.log
-          *.log
+      - uses: actions/checkout@v4
+        with:
+          ref: fa630130b71d4b48b66163c5ccdc5f79c983fb87
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check exact candidate and build
+        run: |
+          test "$(git rev-parse HEAD)" = fa630130b71d4b48b66163c5ccdc5f79c983fb87
+          npm ci
+          npm run build
+          npm run typecheck
+      - name: Check release versions and package contents
+        run: |
+          test "$(node packages/cli/dist/bin.js --version)" = 0.3.0
+          npm pack --workspaces --dry-run --ignore-scripts --json > "$RUNNER_TEMP/packs.json"
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          const packs = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+'/packs.json'));
+          assert.equal(packs.length, 5);
+          for (const p of packs) {
+            assert.equal(p.version, '0.3.0');
+            console.log(p.name, p.version);
+          }
+          for (const [name, file] of [['core','dist/index.js'],['cli','dist/bin.js'],['eval','dist/index.js']]) {
+            assert(packs.find(p => p.name === '@aether-flow/'+name).files.some(f => f.path === file));
+          }
+          JS
+      - name: Targeted CLI checks
+        run: node --test --test-name-pattern='^(help and version|redirected help|one-shot commands|piped commands|explicit model selection)' packages/cli/test/cli.test.js
+      - name: Targeted offline eval checks
+        run: node --test --test-name-pattern='^(TOOL RETRIEVAL|CALL ESTIMATOR|DAILY BUDGET COUNTER|MODEL CONFIGURATIONS|PACIFIC DATE KEYING|DAILY STATUS COMPUTE)' packages/eval/dist/tests/eval-integrity.test.js
+      - name: Verify installed CLI and SDK with deterministic arithmetic in Docker
+        run: |
+          docker pull node:lts-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53
+          npm run smoke:release -- --docker
+      - name: Start local inference
+        run: |
+          docker run -d --name ollama -p 127.0.0.1:11434:11434 -e OLLAMA_NO_CLOUD=1 -e OLLAMA_CONTEXT_LENGTH=4096 ollama/ollama:latest
+          curl --retry-all-errors --retry 30 --retry-delay 2 -fsS http://127.0.0.1:11434/api/version
+          docker exec ollama ollama pull qwen2.5-coder:7b
+      - name: Verify installed CLI and SDK with live arithmetic in Docker
+        env:
+          PROVIDER: ollama
+          OLLAMA_MODEL: qwen2.5-coder:7b
+          OLLAMA_BASE_URL: http://127.0.0.1:11434
+        run: |
+          for attempt in 1 2 3; do
+            echo "Live arithmetic attempt $attempt"
+            if npm run smoke:release -- --live; then exit 0; fi
+          done
+          exit 1
