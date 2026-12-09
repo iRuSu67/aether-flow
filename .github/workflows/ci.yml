@@ -7,7 +7,7 @@ permissions:
 jobs:
   arithmetic:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,9 +26,32 @@ jobs:
           docker run -d --name local-ollama -p 127.0.0.1:11434:11434 -e OLLAMA_NO_CLOUD=1 -e OLLAMA_CONTEXT_LENGTH=4096 ollama/ollama:latest
           curl --retry-all-errors --retry 30 --retry-delay 2 --retry-connrefused -fsS http://127.0.0.1:11434/api/version
           docker exec local-ollama ollama pull qwen2.5-coder:7b
-      - name: Live arithmetic with local Ollama and Docker
+      - name: Install recording desktop
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xterm openbox xdotool wmctrl tmux ffmpeg tesseract-ocr
+          if ! command -v code; then
+            curl -fsSL --retry 3 https://update.code.visualstudio.com/latest/linux-deb-x64/stable -o "$RUNNER_TEMP/code.deb"
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "$RUNNER_TEMP/code.deb"
+          fi
+      - name: Record and verify live CLI and IDE
         env:
           PROVIDER: ollama
           OLLAMA_BASE_URL: http://127.0.0.1:11434
           OLLAMA_MODEL: qwen2.5-coder:7b
-        run: npm run smoke:release -- --live
+          AETHER_TEST_REQUIRE_DOCKER: '1'
+        run: dbus-run-session -- bash scripts/record-arithmetic.sh
+      - name: Upload live CLI
+        uses: actions/upload-artifact@v4
+        with:
+          name: AetherFlow-01-Live-CLI
+          path: ${{ runner.temp }}/recordings/AetherFlow-01-Live-CLI.mp4
+          retention-days: 3
+          if-no-files-found: error
+      - name: Upload IDE reuse
+        uses: actions/upload-artifact@v4
+        with:
+          name: AetherFlow-02-SDK-in-VS-Code
+          path: ${{ runner.temp }}/recordings/AetherFlow-02-SDK-in-VS-Code.mp4
+          retention-days: 3
+          if-no-files-found: error
