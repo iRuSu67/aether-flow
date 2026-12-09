@@ -25,10 +25,10 @@ jobs:
         run: |
           docker run -d --name local-ollama -p 127.0.0.1:11434:11434 -e OLLAMA_NO_CLOUD=1 -e OLLAMA_CONTEXT_LENGTH=4096 ollama/ollama:latest
           curl --retry-all-errors --retry 30 --retry-delay 2 --retry-connrefused -fsS http://127.0.0.1:11434/api/version
-          docker exec local-ollama ollama pull qwen2.5-coder:3b
+          docker exec local-ollama ollama pull qwen2.5-coder:7b
       - name: Live arithmetic with local Ollama and Docker
         env:
           PROVIDER: ollama
           OLLAMA_BASE_URL: http://127.0.0.1:11434
-          OLLAMA_MODEL: qwen2.5-coder:3b
+          OLLAMA_MODEL: qwen2.5-coder:7b
         run: npm run smoke:release -- --live
