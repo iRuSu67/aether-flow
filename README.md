@@ -333,7 +333,7 @@ Raw data: [`eval/results/2026-10-30.json`](eval/results/2026-10-30.json), design
 
 ## How this was built
 
-Most of the code was written with Gemini in Antigravity and reviewed with Claude. What the repo claims is backed by the tests, the mutation checks and the benchmark files above, so check those before trusting any sentence here.
+The current CLI and saved-tool workflow were built with Astra 6.2 in Codex. What the repo claims is backed by the tests, the mutation checks and the benchmark files above, so check those before trusting any sentence here.
 
 ## License
 
