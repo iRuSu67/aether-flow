@@ -32,13 +32,14 @@ if (live) {
   }
 }
 const cwd = mkdtempSync(join(tmpdir(), 'aether-release-'));
-function run(label, args, input, noCredentials = false) {
+function run(label, args, input, noCredentials = false, inspect) {
   const env = { ...process.env, AETHER_TEST_REQUIRE_DOCKER: docker ? '1' : '0' };
   if (!live || noCredentials) {
     env.PROVIDER = 'mock';
     for (const key of Object.keys(env)) if (key.endsWith('_API_KEY')) delete env[key];
   }
   const result = spawnSync(process.execPath, args, { cwd, env, input, encoding: 'utf8', timeout: 180000 });
+  if (inspect && !result.error && result.signal === null) inspect(result);
   checkStep(label, result);
   return result.stdout;
 }
@@ -58,10 +59,45 @@ try {
   const cli = [...preload, join(cwd, 'node_modules/@aether-flow/cli/dist/bin.js'), 'repl'];
   const basic = ' --check {"args":{"input":{"a":2,"b":3}},"expected":5}';
   const strings = ' --check {"args":{"input":{"a":"2","b":3,"c":1}},"expected":6}';
-  run('create-check-save', cli, ['/synth add Sum args.input.a and args.input.b as numbers' + basic,
-    '/exec add {"input":{"a":2,"b":3}}', '/save add', '/exit'].join('\n'));
-  run('load-edit-save', cli, ['/load add', '/edit add Accept numeric strings and include optional third operand args.input.c in the sum.' + strings,
-    '/save add --replace', '/exit'].join('\n'));
+  // Frame each command's stdout using the installed CLI's own static examples.
+  const separator = run('read-command-marker', cli, '/examples\n/exit\n');
+  function session(label, steps) {
+    const lines = steps.flatMap(step => [step.command, '/examples']);
+    run(label, cli, [...lines, '/exit'].join('\n'), false, result => {
+      const outputs = result.stdout.split(separator);
+      const failure = result.stderr.split('\n').find(line => line.startsWith('aether:')) || '';
+      const categories = [
+        [/OpenAI API Error \(404\)/, 'provider-not-found'],
+        [/OpenAI API Error \(500\)/, 'provider-server-error'],
+        [/API Error|fetch failed|API key is required/, 'provider-request'],
+        [/AST Security Scan Failed/, 'static-validation'],
+        [/ expected .*received /, 'arithmetic-mismatch'],
+        [/timed? ?out/i, 'timeout'],
+        [/identical to the current source/, 'unchanged-revision'],
+        [/SyntaxError|Unexpected token|export default|not a function/i, 'module-format'],
+      ];
+      for (const [i, step] of steps.entries()) {
+        if (i >= outputs.length - 1 || !step.accept(outputs[i].trim(), result.stderr)) {
+          const category = categories.find(([pattern]) => pattern.test(failure))?.[1] || 'unexpected-command-result';
+          throw new Error('[' + step.label + '] ' + category);
+        }
+        console.log('Passed [' + step.label + ']');
+      }
+    });
+  }
+  const equals = expected => output => output === expected;
+  session('create-session', [
+    { label: 'synth-add-with-check', command: '/synth add Sum args.input.a and args.input.b as numbers' + basic,
+      accept: (output, stderr) => Boolean(output) && /^Verified add in \d+ attempt\(s\)\./m.test(stderr) },
+    { label: 'execute-add', command: '/exec add {"input":{"a":2,"b":3}}', accept: equals('5') },
+    { label: 'save-add', command: '/save add', accept: equals('Saved add in .aetherflow/tools') },
+  ]);
+  session('revision-session', [
+    { label: 'load-add', command: '/load add', accept: equals('Loaded add. Use /code or /exec to inspect or run it.') },
+    { label: 'edit-add-with-check', command: '/edit add Accept numeric strings and include optional third operand args.input.c in the sum.' + strings,
+      accept: equals('Updated add. Inspect it with /code add.') },
+    { label: 'save-revision', command: '/save add --replace', accept: equals('Saved add in .aetherflow/tools') },
+  ]);
   const sdk = join(cwd, 'consumer.mjs');
   writeFileSync(sdk, `import assert from 'node:assert/strict';
 import { AetherKernel } from '@aether-flow/core';
