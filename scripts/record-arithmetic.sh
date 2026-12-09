@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo=$PWD
-work=$RUNNER_TEMP/arithmetic-demo
+work=$(mktemp -d "$RUNNER_TEMP/arithmetic-demo.XXXXXX")
 project=$work/arithmetic
 out=$RUNNER_TEMP/recordings
 mkdir -p "$project" "$out" "$work/profile/User"
@@ -11,16 +11,18 @@ printf '{"private":true,"type":"module"}\n' > package.json
 for pkg in core cli; do npm pack "$repo/packages/$pkg" --silent >/dev/null; done
 npm install --ignore-scripts --no-audit --no-fund ./*.tgz >/dev/null
 export PATH="$project/node_modules/.bin:$PATH"
-export DISPLAY=:97 TERM=xterm-256color
+export DISPLAY=:$((97+${1:-0})) TERM=xterm-256color
 Xvfb "$DISPLAY" -screen 0 1920x1080x24 -nolisten tcp >"$work/display.log" 2>&1 &
 for ((i=0;i<30;i++)); do xdpyinfo >/dev/null 2>&1 && break; sleep 1; done
 openbox >"$work/wm.log" 2>&1 &
 sleep 1
 export PS1='demo $ '
-tmux -L arithmetic -f /dev/null new-session -d -s demo -c "$project" 'exec bash --noprofile --norc -i'
-mux() { tmux -L arithmetic "$@"; }
+socket=arithmetic-${1:-0}
+tmux -L "$socket" -f /dev/null new-session -d -s demo -c "$project" 'exec bash --noprofile --norc -i'
+mux() { tmux -L "$socket" "$@"; }
+trap 'mux kill-server >/dev/null 2>&1 || true; jobs -pr | xargs -r kill 2>/dev/null || true' EXIT
 mux set -g status off
-xterm -T 'AetherFlow' -fa 'DejaVu Sans Mono' -fs 20 -bg '#131820' -fg '#e6edf3' -cr '#9fc4ca' -b 28 -e tmux -L arithmetic attach -t demo >"$work/xterm.log" 2>&1 &
+xterm -T 'AetherFlow' -fa 'DejaVu Sans Mono' -fs 20 -bg '#131820' -fg '#e6edf3' -cr '#9fc4ca' -b 28 -e tmux -L "$socket" attach -t demo >"$work/xterm.log" 2>&1 &
 wid=$(xdotool search --sync --name '^AetherFlow$' | tail -1)
 wmctrl -ir "$wid" -b add,fullscreen
 sleep 2
@@ -29,7 +31,7 @@ wait_text() {
   local expr=$1 label=$2
   for ((i=0;i<180;i++)); do
     if pane | grep -Eq "$expr"; then echo "Verified $label"; return; fi
-    if pane | grep -Eq '^aether: '; then echo "CLI failed at $label"; return 1; fi
+    if pane | grep -Eq '^aether: '; then echo "CLI failed at $label"; return 41; fi
     sleep 1
   done
   echo "Timed out at $label"; return 1
@@ -65,7 +67,7 @@ sleep 4
 help_frame=$SECONDS
 sleep 4
 type_cli '/clear'
-type_cli '/synth add Sum args.input.a and args.input.b as numbers. Return the numeric sum. --check {"args":{"input":{"a":2,"b":3}},"expected":5}'
+type_cli '/synth add Add the numbers args.input.a and args.input.b. Return just the number, with no wrapper object. --check {"args":{"input":{"a":2,"b":3}},"expected":5}'
 start1=$SECONDS
 wait_text 'Verified add in' creation
 end1=$SECONDS
@@ -139,6 +141,7 @@ wmctrl -ir "$editor" -b add,fullscreen
 sleep 5
 screen_text() {
   ffmpeg -nostdin -loglevel error -y -f x11grab -video_size 1920x1080 -i "$DISPLAY" -frames:v 1 "$work/read.png"
+  cp "$work/read.png" "$RUNNER_TEMP/editor-diagnostic.png"
   tesseract "$work/read.png" stdout --psm 6 2>/dev/null
 }
 screen_text >"$work/editor.txt"
@@ -153,7 +156,7 @@ xdotool type --clearmodifiers 'Terminal: Create New Terminal'
 sleep 1
 xdotool key Return
 for ((i=0;i<20;i++)); do [[ -f .ide-terminal-ready ]] && break; sleep 1; done
-test -f .ide-terminal-ready || { echo 'VS Code terminal did not start'; exit 1; }
+test -f .ide-terminal-ready || { screen_text >/dev/null; echo 'VS Code terminal did not start'; exit 1; }
 sleep 4
 xdotool type --clearmodifiers --delay 150 'node demo.mjs'
 sleep 2

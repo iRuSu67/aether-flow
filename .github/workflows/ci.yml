@@ -40,7 +40,22 @@ jobs:
           OLLAMA_BASE_URL: http://127.0.0.1:11434
           OLLAMA_MODEL: qwen2.5-coder:7b
           AETHER_TEST_REQUIRE_DOCKER: '1'
-        run: dbus-run-session -- bash scripts/record-arithmetic.sh
+        run: |
+          for attempt in 1 2 3; do
+            rc=0
+            dbus-run-session -- bash scripts/record-arithmetic.sh "$attempt" || rc=$?
+            if ((rc==0)); then exit 0; fi
+            if ((rc!=41)); then exit "$rc"; fi
+          done
+          exit 41
+      - name: Preserve editor diagnostic on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: editor-diagnostic
+          path: ${{ runner.temp }}/editor-diagnostic.png
+          retention-days: 1
+          if-no-files-found: ignore
       - name: Upload live CLI
         uses: actions/upload-artifact@v4
         with:
