@@ -11,14 +11,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: fa630130b71d4b48b66163c5ccdc5f79c983fb87
+          ref: 0b990154dbcb0a419edfecd187618d6aad8c7eed
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Build and typecheck the exact release candidate
         run: |
-          test "$(git rev-parse HEAD)" = fa630130b71d4b48b66163c5ccdc5f79c983fb87
+          test "$(git rev-parse HEAD)" = 0b990154dbcb0a419edfecd187618d6aad8c7eed
           npm ci
           npm run build
           npm run typecheck
