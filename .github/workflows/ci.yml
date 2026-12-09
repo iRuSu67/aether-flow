@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Check exact candidate and build
+      - name: Build and typecheck the exact release candidate
         run: |
           test "$(git rev-parse HEAD)" = fa630130b71d4b48b66163c5ccdc5f79c983fb87
           npm ci
