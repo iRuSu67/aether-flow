@@ -151,7 +151,7 @@ export class EvalHarness {
   public async run(): Promise<{ summary: EvalSummary; results: TaskRunResult[] }> {
     if (this.options.provider === 'gemini' && !this.options.allowLive) {
       throw new Error(
-        'SAFETY / QUOTA GUARD: Live Gemini API calls are blocked unless --allow-live is explicitly passed. (Using the key also consumes quota in Google AI Studio playground and Antigravity). Use MockProvider (--dry-run) for offline tests, or pass --allow-live to run live.'
+        'Live Gemini API calls are blocked unless --allow-live is explicitly passed. Use --dry-run for offline evaluation. Live calls consume API quota.'
       );
     }
     this.validateSecurityPrerequisites();
