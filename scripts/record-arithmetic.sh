@@ -122,7 +122,7 @@ PS1='demo $ '
 touch "$DEMO_PROJECT/.ide-terminal-ready"
 RC
 jq -n --arg cwd "$project" --arg rc "$work/terminal.rc" '{
-  "workbench.startupEditor":"none","workbench.tips.enabled":false,
+  "workbench.startupEditor":"none","workbench.tips.enabled":false,"breadcrumbs.enabled":false,
   "update.mode":"none","telemetry.telemetryLevel":"off","editor.minimap.enabled":false,
   "workbench.colorTheme":"Default Dark Modern","editor.fontSize":30,
   "editor.lineHeight":43,"terminal.integrated.fontSize":27,
@@ -146,17 +146,25 @@ screen_text() {
 }
 screen_text >"$work/editor.txt"
 if ! grep -qi 'loadTool' "$work/editor.txt"; then echo 'Editor source visibility check failed'; exit 1; fi
-start_video ide
-sleep 14
-ide_source=$SECONDS
-sleep 4
 xdotool key Escape ctrl+shift+p
 sleep 1
 xdotool type --clearmodifiers 'Terminal: Create New Terminal'
 sleep 1
 xdotool key Return
+sleep 2
+# Accept VS Code's normal trust prompt for this disposable demo window only.
+if screen_text | grep -Eiq 'trust the authors|Trust Workspace'; then
+  xdotool mousemove 1080 637 click 1 mousemove 1900 1050
+fi
 for ((i=0;i<20;i++)); do [[ -f .ide-terminal-ready ]] && break; sleep 1; done
 test -f .ide-terminal-ready || { screen_text >/dev/null; echo 'VS Code terminal did not start'; exit 1; }
+xdotool key ctrl+j
+sleep 2
+start_video ide
+sleep 14
+ide_source=$SECONDS
+sleep 4
+xdotool key ctrl+grave
 sleep 4
 xdotool type --clearmodifiers --delay 150 'node demo.mjs'
 sleep 2
@@ -184,10 +192,13 @@ check_frame() {
   tesseract "$work/decoded.png" "$work/decoded" --psm 6 2>/dev/null
   grep -Eiq "$pattern" "$work/decoded.txt" || { echo "Decoded frame unreadable: $label"; exit 1; }
   echo "Verified decoded frame: $label"
+  cp "$work/decoded.png" "$work/$label.png"
 }
 check_frame "$cli_name" "$help_frame" 'Revise and verify|Create and verify' CLI-help
 check_frame "$ide_name" "$ide_source" 'loadTool' SDK-source
 check_frame "$ide_name" "$ide_result" 'Sum[[:punct:] ]+13' IDE-terminal
+ffmpeg -nostdin -loglevel error -y -i "$work/CLI-help.png" -i "$work/IDE-terminal.png" \
+  -filter_complex '[0:v]scale=1200:-1[a];[1:v]scale=1200:-1[b];[a][b]vstack' -frames:v 1 "$RUNNER_TEMP/editor-diagnostic.png"
 for mp4 in "$out"/*.mp4; do
   ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height:format=duration,size -of compact "$mp4"
   test "$(stat -c %s "$mp4")" -lt 15728640

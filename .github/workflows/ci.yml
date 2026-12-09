@@ -48,8 +48,8 @@ jobs:
             if ((rc!=41)); then exit "$rc"; fi
           done
           exit 41
-      - name: Preserve editor diagnostic on failure
-        if: failure()
+      - name: Save temporary frame review
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: editor-diagnostic
