@@ -1,3 +1,5 @@
+import { writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import type { AetherKernel } from '@aether-flow/core';
 
 export class UsageError extends Error {}
@@ -11,6 +13,26 @@ export function inspectTool(kernel: AetherKernel, name: string) {
   const tool = kernel.registry.get(name);
   if (!tool) throw new UsageError('Unknown tool "' + name + '". Use /tools to list registered tools.');
   return tool;
+}
+
+export async function exportTool(kernel: AetherKernel, name: string, destination: string) {
+  const tool = inspectTool(kernel, name);
+  if (!tool.isSynthesized || !tool.synthesizedCode) throw new UsageError('Only generated tools with source can be exported.');
+  if (!/^\s*export\s+default\s+(?:async\s+)?function\b/m.test(tool.synthesizedCode)) {
+    throw new UsageError('Use /edit to give this tool a default function export before saving it.');
+  }
+  if (!destination && !/^[\w.-]+$/.test(name)) throw new UsageError('Specify an output path for this tool.');
+  const path = resolve(destination || name + '.mjs');
+  if (!path.endsWith('.mjs')) throw new UsageError('Choose a filename ending in .mjs.');
+  try {
+    await writeFile(path, tool.synthesizedCode, { flag: 'wx', encoding: 'utf8' });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw new UsageError('File already exists: ' + path + '. Choose a new filename.');
+    }
+    throw error;
+  }
+  console.log('Exported ' + name + ' to ' + path);
 }
 
 export async function executeTool(kernel: AetherKernel, name: string, raw: string) {
@@ -37,12 +59,29 @@ export async function executeTool(kernel: AetherKernel, name: string, raw: strin
   console.log(JSON.stringify(await kernel.executor.runTool(name, args), null, 2));
 }
 
-export async function synthesize(kernel: AetherKernel, name: string, purpose: string) {
+export async function parseToolRequest(input: string) {
+  const marker = /(?:^|\s)--check(?:\s|$)/.exec(input);
+  if (!marker) return { text: input };
+  const text = input.slice(0, marker.index).trim();
+  const { isToolCheck } = await import('@aether-flow/core');
+  let check: unknown;
+  try {
+    check = JSON.parse(input.slice(marker.index + marker[0].length));
+  } catch {
+    throw new UsageError('--check expects JSON, e.g. {"args":{"input":{"a":2,"b":3}},"expected":5}');
+  }
+  if (!isToolCheck(check)) throw new UsageError('--check requires an args object and an expected value.');
+  return { text, check };
+}
+
+export async function synthesize(kernel: AetherKernel, name: string, request: string) {
+  const { text: purpose, check } = await parseToolRequest(request);
   const result = await kernel.synthesizeTool({
     toolName: name,
     purpose: purpose || 'Data computation for ' + name,
     inputSpecification: [{ name: 'input', type: 'object', description: 'Input data' }],
     expectedOutput: 'Computed result',
+    checks: check ? [check] : [],
   });
   if (!result.success || !result.tool) throw new Error(result.error || 'Synthesis failed.');
   console.error('Verified ' + result.tool.name + ' in ' + result.iterations + ' attempt(s).');

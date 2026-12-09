@@ -6,6 +6,7 @@
     "aether": "./dist/bin.js"
   },
   "type": "module",
+  "files": ["dist"],
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",

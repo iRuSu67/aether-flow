@@ -1,19 +1,29 @@
 import { createInterface } from 'node:readline';
 import { AetherKernel, createProvider, resolveProvider, type ProviderId } from '@aether-flow/core';
-import { executeTool, inspectTool, requireText, runGoal, synthesize, UsageError } from './commands.js';
+import { executeTool, exportTool, inspectTool, parseToolRequest, requireText, runGoal, synthesize, UsageError } from './commands.js';
 
-const commands = [
-  ['/help', 'Show this guide'],
-  ['/examples', 'Show copyable inputs'],
-  ['/model [provider] [model]', 'Inspect configuration or switch model'],
-  ['/tools', 'List tools in this session'],
-  ['/code <tool>', 'Show parameters and generated source'],
-  ['/exec <tool> [json]', 'Execute a tool with a JSON object'],
-  ['/synth <name> [purpose]', 'Generate and verify a tool in Docker'],
-  ['/audit <text>', 'Check text against the input rules'],
-  ['/clear', 'Clear the terminal'],
-  ['/exit', 'Close the session'],
-];
+const commandGroups = {
+  Tools: [
+    ['/tools', 'List session tools'],
+    ['/code <tool>', 'Inspect source and inputs'],
+    ['/exec <tool> [json]', 'Run a tool'],
+    ['/synth <name> [purpose] [--check JSON]', 'Create and verify'],
+    ['/edit <tool> <instructions> [--check JSON]', 'Revise and verify'],
+  ],
+  Library: [
+    ['/save <tool> [--replace]', 'Save to this project'],
+    ['/load [tool]', 'List or load saved tools'],
+    ['/export <tool> [path]', 'Write a new .mjs file'],
+  ],
+  Session: [
+    ['/model [provider] [model]', 'Inspect or switch models'],
+    ['/audit <text>', 'Check input rules'],
+    ['/examples', 'Show sample commands'],
+    ['/help', 'Show commands'],
+    ['/clear', 'Clear the terminal'],
+    ['/exit', 'Close the session'],
+  ],
+};
 const providers = ['anthropic', 'gemini', 'openai', 'deepseek', 'groq', 'ollama', 'mock'] as const;
 const examples = [
   '/code text_analyzer',
@@ -70,7 +80,11 @@ export async function startRepl() {
   let { provider } = resolveProvider();
   const kernel = new AetherKernel({ provider });
   const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
-  const commandNames = commands.map(([usage]) => usage.split(' ')[0]);
+  const colorDepth = interactive && process.env.NO_COLOR === undefined && process.env.TERM !== 'dumb'
+    ? process.stdout.getColorDepth() : 1;
+  const foreground = colorDepth >= 8 ? '38;5;109' : '36';
+  const accent = (text: string) => colorDepth >= 4 ? '\x1b[' + foreground + 'm' + text + '\x1b[39m' : text;
+  const commandNames = Object.values(commandGroups).flat().map(([usage]) => usage.split(' ')[0]);
   const rl = createInterface({
     input: process.stdin, output: process.stdout, terminal: interactive,
     completer(line: string): [string[], string] {
@@ -78,6 +92,7 @@ export async function startRepl() {
       let choices = commandNames;
       if (line.includes(' ')) {
         const names = command === '/model' ? providers :
+          ['/edit', '/export', '/save'].includes(command) ? kernel.registry.list().filter(tool => tool.isSynthesized).map(tool => tool.name) :
           ['/code', '/inspect', '/exec'].includes(command) ? kernel.registry.list().map(tool => tool.name) : [];
         choices = names.map(name => command + ' ' + name);
       }
@@ -86,13 +101,13 @@ export async function startRepl() {
   });
   const prompt = () => {
     if (interactive) {
-      rl.setPrompt('aether [' + provider + '] › ');
+      rl.setPrompt(accent(provider) + ' › ');
       rl.prompt();
     }
   };
   if (interactive) {
-    console.log('AetherFlow   ' + provider + ' / ' + kernel.getModel());
-    console.log('Enter a goal, /examples for a first run, or /help for commands.\n');
+    console.log(accent('AetherFlow') + '  ' + provider + ' / ' + kernel.getModel());
+    console.log('Enter a goal or type /help.');
     rl.on('SIGINT', () => rl.close());
   }
 
@@ -107,7 +122,15 @@ export async function startRepl() {
         switch (command.startsWith('/') ? command : input) {
           case '': break;
           case '/help': case 'help': case '?':
-            for (const [usage, detail] of commands) console.log(usage.padEnd(29) + detail);
+            for (const [title, rows] of Object.entries(commandGroups)) {
+              const width = Math.max(...rows.map(([usage]) => usage.length));
+              console.log(accent(title));
+              for (const [usage, detail] of rows) {
+                const row = '  ' + usage.padEnd(width) + '  ' + detail;
+                console.log(interactive && row.length > process.stdout.columns
+                  ? '  ' + usage + '\n    ' + detail : row);
+              }
+            }
             break;
           case '/examples': case 'examples': console.log(examples.join('\n')); break;
           case '/clear': case 'clear': if (interactive) console.clear(); break;
@@ -128,6 +151,39 @@ export async function startRepl() {
           case '/exec': {
             const [name, json] = splitFirst(requireText(args, '/exec <tool> [json]'));
             await executeTool(kernel, name, json);
+            break;
+          }
+          case '/save': {
+            const [name, flag] = splitFirst(requireText(args, '/save <tool> [--replace]'));
+            if (flag && flag !== '--replace') throw new UsageError('Usage: /save <tool> [--replace]');
+            await kernel.saveTool(name, { replace: flag === '--replace' });
+            console.log('Saved ' + name + ' in .aetherflow/tools');
+            break;
+          }
+          case '/load':
+            if (!args) {
+              const { projectRoot, names } = await kernel.listSavedTools();
+              console.log('Project: ' + projectRoot);
+              console.log(names.length ? names.join('\n') : 'No saved tools. Use /save <tool> to save one.');
+              break;
+            }
+            await kernel.loadTool(args);
+            console.log('Loaded ' + args + '. Use /code or /exec to inspect or run it.');
+            break;
+          case '/export': {
+            const [name, path] = splitFirst(requireText(args, '/export <tool> [path]'));
+            await exportTool(kernel, name, path.replace(/^"([\s\S]*)"$/, '$1'));
+            break;
+          }
+          case '/edit': {
+            const [name, request] = splitFirst(args);
+            const { text: instructions, check } = await parseToolRequest(request);
+            requireText(instructions, '/edit <tool> <instructions>');
+            const tool = inspectTool(kernel, name);
+            if (!tool.isSynthesized) throw new UsageError('Only generated tools can be edited. See /tools.');
+            const result = await kernel.editTool(name, instructions, check);
+            if (!result.success) throw new Error(result.error || 'Revision failed.');
+            console.log('Updated ' + name + '. Inspect it with /code ' + name + '.');
             break;
           }
           case '/synth': {

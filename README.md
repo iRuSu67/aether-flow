@@ -54,10 +54,64 @@ Running `npm run cli` in a terminal opens the interactive session. With redirect
 | `/model <provider> <model>` | Switch explicitly, including custom model IDs. A known model name alone is also accepted. Use `/model mock` to return to simulation. |
 | `/tools`, `/code <name>` | List tools or inspect one tool’s parameters and generated source. `/inspect` is an alias for `/code`. |
 | `/exec <name> [json]` | Call a registered tool. Supply a JSON object with double-quoted keys. Built-ins run in Node, generated tools run in the sandbox. |
-| `/synth <name> [purpose]` | Generate a tool and keep it in this session for inspection or reuse. |
+| `/synth <name> [purpose] [--check JSON]` | Generate a tool and keep it in this session for inspection or reuse. |
+| `/edit <tool> <instructions> [--check JSON]` | Revise a generated tool in this session using its current source. The candidate must pass the AST check and sandbox sample execution before it replaces the registered version. |
+| `/save <tool> [--replace]` | Save the current verified source and its parameter schema in this project. Use `--replace` to update an existing saved copy after an edit. |
+| `/load [tool]` | With no name, show the project directory and saved names. With a name, register a saved tool in a fresh session. Run it explicitly with `/exec`. |
+| `/export <tool> [path]` | Write the current generated source to a new `.mjs` file. The default is `<tool>.mjs` in the current directory. Existing files are preserved. |
 | `/audit <text>` | Run the built-in input rules and show the verdict and matched rules. |
 | `/examples`, `/help` | Show copyable examples or list available commands. |
 | `/clear`, `/exit` | Clear the terminal or close the session. EOF also closes it. |
+
+### Use a saved tool by name
+
+From your project directory, start the REPL with a live provider and Docker running. Create a tool and explicitly save the version you want to keep:
+
+```text
+/synth add Return the numeric sum of args.input.a and args.input.b. --check {"args":{"input":{"a":2,"b":3}},"expected":5}
+/exec add {"input":{"a":2,"b":3}}
+/save add
+/exit
+```
+
+Append `--check {"args":{...},"expected":...}` to a synthesis or edit request. Supply JSON on a single line in the REPL. The sandbox compares the complete result against the expected JSON value. An edit keeps previous checks and can add a new one. Checks persist with the saved tool. A failed check leaves the previous revision active. Without an example, synthesis checks only that a sample input runs.
+
+In an app with `@aether-flow/core` available, look up the tool at runtime. Tools created after your app was built can be loaded this way without adding a package export or changing your imports.
+
+```js
+import { AetherKernel } from '@aether-flow/core';
+
+const aether = new AetherKernel({ provider: 'mock' });
+const add = await aether.loadTool('add');
+console.log(await add({ input: { a: 2, b: 3 } })); // expected: 5
+```
+
+The library lives in `.aetherflow/tools` under the working directory at kernel startup. Pass `projectRoot` to the kernel if the app starts elsewhere. Loading reads a data record and checks the source with the AST verifier. Only calling the returned function executes the code, inside Docker. Neither step needs a model key.
+
+To revise the saved version in a new REPL, use `/load add`, then `/edit add …`, test it with `/exec`, and run `/save add --replace`. Loading refuses names already registered in the session, including built-ins. Use `/export` for a standalone module instead.
+
+### Take a generated tool into your editor
+
+With Docker running and a live provider selected, try this addition tool in one REPL session:
+
+```text
+/synth add Return the sum of args.input.a and args.input.b as a number. --check {"args":{"input":{"a":2,"b":3}},"expected":5}
+/edit add Also accept numeric strings. Convert both values to numbers before adding. --check {"args":{"input":{"a":"2","b":3}},"expected":5}
+/code add
+/exec add {"input":{"a":"2","b":3}}
+/export add
+/exit
+```
+
+Review the exported source before importing it. Plain Node.js runs the module with your process permissions. Save this as `try-add.mjs` alongside `add.mjs` and run `node try-add.mjs`:
+
+```js
+import add from './add.mjs';
+
+console.log(await add({ input: { a: '2', b: 3 } })); // expected: 5
+```
+
+To save a later revision, choose a fresh filename such as `/export add add-v2.mjs`. Failed edits leave the previous verified source available for execution and export. The offline mock produces canned code; use a live provider for free-form revisions.
 
 Tab completes slash commands, provider names and registered tool names. Piped input runs one line at a time in the same session. For example, save this as `session.txt`:
 
@@ -73,7 +127,7 @@ On PowerShell use `Get-Content session.txt | node packages/cli/dist/bin.js repl`
 
 1. The kernel asks the configured provider for a JavaScript module with an exported entry point.
 2. A TypeScript AST pass checks for prohibited constructs. The Docker sandbox supplies the isolation boundary.
-3. The runtime executes a sample input. After a failure, it sends the diagnostic back to the model for a bounded number of retries.
+3. The runtime executes each supplied example and compares its result, or uses a sample input when no example is supplied. After a failure, it sends the diagnostic back to the model for a bounded number of retries.
 4. Accepted tools enter the session registry. Inspect their source with `/code` and exercise representative inputs with `/exec`. Passing a sample establishes that the tool ran on that input. The benchmark uses separate deterministic correctness checkers.
 
 ## Configuration
@@ -166,6 +220,22 @@ The result includes the plan, per-step status, elapsed time and generated tool n
 `subprocess` mode can't block network access at the OS level, so it isn't safe for untrusted code. It throws unless you pass `{ unsafeDevMode: true }`, and it logs a warning when you do.
 
 `scripts/verify_mutations.js` removes each defense one at a time (9 Docker layers, 6 subprocess layers) and checks that a test fails. That shows the tests notice when a defense goes missing. It doesn't prove the sandbox can't be escaped. The threat model is in [SECURITY.md](SECURITY.md).
+
+### Release smoke test
+
+From the repository root with Node 22 or 24, npm, and npm registry access (or cached dependencies):
+
+```sh
+npm ci
+npm run build
+npm run smoke:release
+```
+
+This packs the CLI and SDK, installs both tarballs into a temporary consumer project, creates and verifies an addition tool, restarts the CLI to edit it, and calls the saved revision by name in a separate Node process. The default uses bundled deterministic candidates. When the Docker CLI is available, the script requires a reachable daemon and runs the fixtures in Docker. When the Docker CLI is absent, it runs those fixtures in the development subprocess.
+
+To verify the real Docker sandbox with deterministic candidates, run `npm run smoke:release -- --docker`. This mode needs a working `docker info` and the pinned sandbox image available to Docker. It requires no model or provider account and fails if Docker is unavailable. The final line identifies the provider mode and sandbox used for the SDK lookup by name. A subprocess failure reports its step and exit status (or a signal or spawn error when applicable). Live mode withholds child-process output.
+
+For an explicitly authorized live run, start Docker, verify `docker info` works, and allow access to the pinned sandbox image (or pre-pull the digest in the CI workflow). Configure the provider **in the shell**: for local Ollama set `PROVIDER=ollama`, `OLLAMA_BASE_URL`, and `OLLAMA_MODEL` to an installed model. For a hosted provider set `PROVIDER`, its matching API key and model, and authorize the generation costs first. Run `npm run smoke:release -- --live` from the built checkout. Live mode requires Docker and uses the actual provider without fixture preloads. The smoke test leaves existing project tools untouched.
 
 ## Benchmark
 

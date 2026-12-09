@@ -8,7 +8,7 @@ Usage   aether <command>       From a checkout: npm run cli -- <command>
 
   repl                      Start an interactive session
   run "<goal>"              Execute one goal and print the result
-  synth <name> [purpose]    Generate, verify and print a JavaScript tool
+  synth <name> [purpose] [--check JSON]  Generate, verify and print a JavaScript tool
   demo                      Run a sample goal with your configured model
   serve [port]              Start a telemetry WebSocket (default 4884)
   --version                 Print the CLI version

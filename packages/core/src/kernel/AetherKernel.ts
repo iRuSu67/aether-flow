@@ -14,11 +14,13 @@ import { TelemetryServer } from '../telemetry/WebSocketServer.js';
 import { ASTVerifier } from '../tools/ASTVerifier.js';
 import { Sandbox } from '../tools/Sandbox.js';
 import { WebSearchEngine } from '../tools/search/WebSearchEngine.js';
+import { ProjectToolLibrary } from '../storage/ProjectToolLibrary.js';
 import { ToolForge } from '../tools/ToolForge.js';
 import { ToolRegistry } from '../tools/ToolRegistry.js';
 import {
   ExecutionPlan,
   KernelConfig,
+  ToolCheck,
   ToolSynthesisRequest,
   ToolSynthesisResult,
 } from '../types.js';
@@ -63,10 +65,12 @@ export class AetherKernel {
   public synthesizer: SynthesizerAgent;
   public executor: ExecutorAgent;
 
+  private library: ProjectToolLibrary;
   private telemetryServer?: TelemetryServer;
   private config: KernelConfig;
 
   constructor(config: KernelConfig = {}) {
+    this.library = new ProjectToolLibrary(config.projectRoot ?? process.cwd());
     this.config = {
       enableJitTools: true,
       sandboxTimeoutMs: 5000,
@@ -201,7 +205,36 @@ export class AetherKernel {
    * Synthesize a tool dynamically via LLM generation, AST verification, and Sandbox execution
    */
   async synthesizeTool(req: ToolSynthesisRequest): Promise<ToolSynthesisResult> {
-    const res = await this.forge.synthesize(req);
+    return this.recordVerifiedTool(await this.forge.synthesize(req));
+  }
+
+  listSavedTools() {
+    return this.library.list();
+  }
+
+  async saveTool(name: string, options: { replace?: boolean } = {}): Promise<void> {
+    const tool = this.registry.get(name);
+    if (!tool?.isSynthesized || !tool.synthesizedCode) throw new Error('Only registered generated tools can be saved.');
+    await this.library.save({ name, description: tool.description, parameters: tool.parameters, checks: tool.checks, source: tool.synthesizedCode }, options.replace === true);
+  }
+
+  async loadTool(name: string) {
+    if (this.registry.has(name)) throw new Error('A tool named ' + name + ' is already registered in this session.');
+    if (this.config.sandboxMode === 'subprocess') throw new Error('Saved tools require the Docker sandbox.');
+    const record = await this.library.read(name);
+    const report = this.astVerifier.verify(record.source);
+    if (!report.isSafe) throw new Error('Saved tool failed AST verification: ' + report.bannedPatternsDetected.join(', '));
+    if (this.registry.has(name)) throw new Error('A tool named ' + name + ' is already registered in this session.');
+    const tool = this.forge.createSandboxTool(name, record.description, record.parameters, record.source, record.checks);
+    this.registry.register(tool);
+    return tool.handler;
+  }
+
+  async editTool(name: string, instructions: string, check?: ToolCheck): Promise<ToolSynthesisResult> {
+    return this.recordVerifiedTool(await this.forge.edit(name, instructions, check));
+  }
+
+  private recordVerifiedTool(res: ToolSynthesisResult): ToolSynthesisResult {
     if (res.success && res.tool) {
       this.skills.saveSkill(res.tool, ['jit', 'synthesized']);
     }
@@ -230,7 +263,10 @@ export class AetherKernel {
 
       try {
         if (step.agentRole === 'synthesizer' && this.config.enableJitTools) {
-          const toolName = `jit_${goal.toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 15)}`;
+          const baseName = `jit_${goal.toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 15)}`;
+          let toolName = baseName;
+          let suffix = 2;
+          while (this.registry.has(toolName)) toolName = baseName + '_' + suffix++;
           const synth = await this.synthesizeTool({
             toolName,
             purpose: `Domain computation for: ${goal}`,

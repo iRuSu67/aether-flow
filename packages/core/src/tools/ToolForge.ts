@@ -1,6 +1,7 @@
+import { isDeepStrictEqual } from 'node:util';
 import { CognitiveBus } from '../kernel/CognitiveBus.js';
 import { ModelProvider } from '../providers/ModelProvider.js';
-import { ToolDefinition, ToolSynthesisRequest, ToolSynthesisResult } from '../types.js';
+import { isToolCheck, ToolCheck, ToolDefinition, ToolSynthesisRequest, ToolSynthesisResult } from '../types.js';
 import { ASTVerifier } from './ASTVerifier.js';
 import { Sandbox } from './Sandbox.js';
 import { ToolRegistry } from './ToolRegistry.js';
@@ -30,6 +31,34 @@ export class ToolForge {
    * Synthesize a tool just-in-time from a specification and verify in sandbox
    */
   async synthesize(request: ToolSynthesisRequest): Promise<ToolSynthesisResult> {
+    if (this.registry.has(request.toolName)) {
+      return { success: false, iterations: 0, error: 'Name already in use: ' + request.toolName + '. Use /edit for an existing generated tool.' };
+    }
+    return this.generate(request);
+  }
+
+  async edit(name: string, instructions: string, check?: ToolCheck): Promise<ToolSynthesisResult> {
+    const original = this.registry.get(name);
+    if (!original?.isSynthesized || !original.synthesizedCode) {
+      return { success: false, iterations: 0, error: original ? 'Only generated tools with source can be edited.' : 'Unknown tool: ' + name };
+    }
+    if (!instructions.trim()) return { success: false, iterations: 0, error: 'Edit instructions are required.' };
+    return this.generate({
+      toolName: name,
+      purpose: original.description,
+      checks: [...(original.checks ?? []), ...(check ? [check] : [])],
+      inputSpecification: original.parameters,
+      expectedOutput: 'Preserve existing behavior except for the requested change.',
+    }, instructions);
+  }
+
+  private async generate(request: ToolSynthesisRequest, instructions?: string): Promise<ToolSynthesisResult> {
+    const original = this.registry.get(request.toolName);
+    if (original && !original.isSynthesized) {
+      return { success: false, iterations: 0, error: 'Cannot replace built-in tool: ' + request.toolName };
+    }
+    const checks = structuredClone(request.checks ?? []);
+    if (!checks.every(isToolCheck)) return { success: false, iterations: 0, error: 'Invalid tool check: supply args and expected.' };
     this.bus?.emit(
       'tool:requested',
       { toolName: request.toolName, purpose: request.purpose },
@@ -43,11 +72,22 @@ export class ToolForge {
 
     for (let attempt = 1; attempt <= this.maxRetries; attempt++) {
       iterations = attempt;
-      const prompt = this.buildSynthesisPrompt(request, attempt, lastError, code);
+      let prompt = this.buildSynthesisPrompt(request, attempt, lastError, code);
+      if (checks.length) prompt += '\nRequired input/output examples: ' + JSON.stringify(checks);
+      if (instructions) {
+        prompt += '\nCurrent registered source:\n' + original?.synthesizedCode
+          + '\nRequested edit:\n' + instructions
+          + '\nReturn the complete revised module with the same entry point and input parameters.';
+      }
 
       try {
         const rawCode = await this.provider.generateText({ prompt });
         code = this.extractCode(rawCode);
+
+        if (instructions && code === original?.synthesizedCode?.trim()) {
+          lastError = 'The candidate is identical to the current source.';
+          continue;
+        }
 
         // Static AST Security Verification
         const astReport = this.astVerifier.verify(code);
@@ -57,39 +97,31 @@ export class ToolForge {
           continue;
         }
 
-        // Verify in sandbox with simulated/sample arguments
-        const sampleArgs = this.generateSampleArgs(request);
-        const testResult = await this.sandbox.execute(code, sampleArgs);
-
-        if (!testResult.success) {
-          lastError = testResult.error || 'Execution failed';
-          this.bus?.emit(
-            'self_heal:triggered',
-            { attempt, error: lastError, tool: request.toolName },
-            'ToolForge',
-            'warn'
-          );
+        let verificationDurationMs = 0;
+        let verificationError: string | undefined;
+        const cases = checks.length ? checks : [{ args: this.generateSampleArgs(request) }];
+        for (const example of cases) {
+          const run = await this.sandbox.execute(code, example.args);
+          verificationDurationMs += run.durationMs;
+          if (!run.success) verificationError = run.error || 'Execution failed';
+          else if ('expected' in example && !isDeepStrictEqual(run.result, example.expected)) {
+            verificationError = 'For ' + JSON.stringify(example.args) + ' expected ' + JSON.stringify(example.expected)
+              + ', received ' + JSON.stringify(run.result);
+          }
+          if (verificationError) break;
+        }
+        if (verificationError) {
+          lastError = verificationError;
+          this.bus?.emit('self_heal:triggered', { attempt, error: lastError, tool: request.toolName }, 'ToolForge', 'warn');
           continue;
         }
 
-        // Verification succeeded! Build executable tool definition
-        const createdTool: ToolDefinition = {
-          name: request.toolName,
-          description: request.purpose,
-          parameters: request.inputSpecification,
-          isSynthesized: true,
-          synthesizedCode: code,
-          createdAt: Date.now(),
-          handler: async (args: Record<string, unknown>) => {
-            const run = await this.sandbox.execute(code, args);
-            if (!run.success) {
-              throw new Error(`Synthesized tool [${request.toolName}] runtime failure: ${run.error}`);
-            }
-            return run.result;
-          },
-        };
+        const createdTool = this.createSandboxTool(request.toolName, request.purpose, request.inputSpecification, code, checks);
 
         // Register into registry
+        if (this.registry.get(request.toolName) !== original) {
+          return { success: false, iterations, error: 'The tool changed during verification. Retry with the current version.' };
+        }
         this.registry.register(createdTool);
 
         this.bus?.emit(
@@ -97,7 +129,7 @@ export class ToolForge {
           {
             toolName: request.toolName,
             iterations,
-            verificationDurationMs: testResult.durationMs,
+            verificationDurationMs,
           },
           'ToolForge',
           'success'
@@ -119,6 +151,17 @@ export class ToolForge {
       error: `Failed to synthesize valid tool after ${this.maxRetries} attempts. Last error: ${lastError}`,
       code,
       iterations,
+    };
+  }
+
+  createSandboxTool(name: string, description: string, parameters: ToolDefinition['parameters'], code: string, checks: ToolCheck[] = []): ToolDefinition {
+    return {
+      name, description, parameters, checks, isSynthesized: true, synthesizedCode: code, createdAt: Date.now(),
+      handler: async args => {
+        const run = await this.sandbox.execute(code, args);
+        if (!run.success) throw new Error('Generated tool ' + name + ' failed: ' + run.error);
+        return run.result;
+      },
     };
   }
 

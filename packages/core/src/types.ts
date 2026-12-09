@@ -45,7 +45,20 @@ export interface ToolParameter {
   required?: boolean;
 }
 
+export interface ToolCheck {
+  args: Record<string, unknown>;
+  expected: unknown;
+}
+
+// Stored records and CLI input are parsed JSON. An explicit null or false is a valid expectation.
+export function isToolCheck(value: unknown): value is ToolCheck {
+  return typeof value === 'object' && value !== null && 'args' in value &&
+    typeof value.args === 'object' && value.args !== null && !Array.isArray(value.args) &&
+    Object.hasOwn(value, 'expected');
+}
+
 export interface ToolDefinition {
+  checks?: ToolCheck[];
   name: string;
   description: string;
   parameters: ToolParameter[];
@@ -56,6 +69,7 @@ export interface ToolDefinition {
 }
 
 export interface ToolSynthesisRequest {
+  checks?: ToolCheck[];
   toolName: string;
   purpose: string;
   inputSpecification: ToolParameter[];
@@ -100,6 +114,7 @@ export interface ExecutionPlan {
 }
 
 export interface KernelConfig {
+  projectRoot?: string;
   logLevel?: 'silent' | 'info' | 'verbose';
   maxDialecticRounds?: number;
   enableJitTools?: boolean;
