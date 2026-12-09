@@ -5,7 +5,15 @@ All notable changes to the AetherFlow project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [0.3.0] - 2026-12-09
+
+### Generated tools
+
+- Give `/synth` a known input and expected result with `--check`. Revise a tool with `/edit`. If the revision fails verification, the working tool stays available.
+- Save a verified tool in the current project with `/save`. After restarting, use `/load` to list saved tools or `/load add` to restore one. SDK consumers can call `await aether.loadTool('add')` and run the saved revision in Docker without calling a model.
+- Use `/export` when you want a standalone JavaScript module. Export protects existing destination files.
+
+### CLI and SDK compatibility
 
 - The SDK and CLI select the same provider and use credentials specific to that provider.
 - Kernel startup telemetry records the provider and model. API keys stay out of event history.

@@ -1,6 +1,6 @@
 {
   "name": "@aether-flow/cli",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Command-line interface for the AetherFlow Autonomous Multi-Agent Engine",
   "bin": {
     "aether": "./dist/bin.js"
@@ -15,7 +15,7 @@
     "test": "node --test test/cli.test.js"
   },
   "dependencies": {
-    "@aether-flow/core": "0.2.0"
+    "@aether-flow/core": "0.3.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
