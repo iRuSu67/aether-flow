@@ -36,7 +36,9 @@ jobs:
             console.log(p.name, p.version);
           }
           for (const [name, file] of [['core','dist/index.js'],['cli','dist/bin.js'],['eval','dist/index.js']]) {
-            assert(packs.find(p => p.name === '@aether-flow/'+name).files.some(f => f.path === file));
+            const pack = packs.find(p => p.name === '@aether-flow/'+name);
+            console.log('Entry check', name, file, 'built:', fs.existsSync('packages/'+name+'/'+file), 'packed:', pack.files.some(f=>f.path===file));
+            assert(pack.files.some(f => f.path === file), 'Missing packed entry: '+name+'/'+file);
           }
           JS
       - name: Targeted CLI checks
