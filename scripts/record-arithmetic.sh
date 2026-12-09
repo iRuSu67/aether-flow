@@ -109,12 +109,15 @@ const add = await aether.loadTool('add');
 
 const input = { a: '7', b: 4, c: 2 };
 const sum = await add({ input });
-console.log('7 + 4 + 2 =', sum);
+console.log('Sum:', sum);
 
 await aether.stop();
 JS
+export DEMO_PROJECT="$project"
 cat > "$work/terminal.rc" <<'RC'
+cd "$DEMO_PROJECT"
 PS1='demo $ '
+touch "$DEMO_PROJECT/.ide-terminal-ready"
 RC
 jq -n --arg cwd "$project" --arg rc "$work/terminal.rc" '{
   "workbench.startupEditor":"none","workbench.tips.enabled":false,
@@ -144,17 +147,29 @@ start_video ide
 sleep 14
 ide_source=$SECONDS
 sleep 4
-xdotool key ctrl+grave
+xdotool key Escape ctrl+shift+p
+sleep 1
+xdotool type --clearmodifiers 'Terminal: Create New Terminal'
+sleep 1
+xdotool key Return
+for ((i=0;i<20;i++)); do [[ -f .ide-terminal-ready ]] && break; sleep 1; done
+test -f .ide-terminal-ready || { echo 'VS Code terminal did not start'; exit 1; }
 sleep 4
 xdotool type --clearmodifiers --delay 150 'node demo.mjs'
 sleep 2
 xdotool key Return
 for ((i=0;i<20;i++)); do
   screen_text >"$work/result.txt"
-  if grep -Eq '7 *\+ *4 *\+ *2 *= *13' "$work/result.txt"; then break; fi
+  if grep -Eiq 'Sum[[:punct:] ]+13' "$work/result.txt"; then break; fi
   sleep 1
 done
-grep -Eq '7 *\+ *4 *\+ *2 *= *13' "$work/result.txt" || { echo 'IDE terminal arithmetic result not visible'; exit 1; }
+grep -Eiq 'Sum[[:punct:] ]+13' "$work/result.txt" || {
+  echo 'IDE terminal arithmetic result not visible'
+  for category in 'Cannot find' 'Error' 'Restricted Mode' 'not found' 'node demo' 'Sum' 'demo \$'; do
+    if grep -iq "$category" "$work/result.txt"; then echo "Screen category: $category"; fi
+  done
+  exit 1
+}
 ide_result=$((SECONDS+2))
 sleep 17
 stop_video
@@ -169,7 +184,7 @@ check_frame() {
 }
 check_frame "$cli_name" "$help_frame" 'Revise and verify|Create and verify' CLI-help
 check_frame "$ide_name" "$ide_source" 'loadTool' SDK-source
-check_frame "$ide_name" "$ide_result" '7 *\+ *4 *\+ *2 *= *13' IDE-terminal
+check_frame "$ide_name" "$ide_result" 'Sum[[:punct:] ]+13' IDE-terminal
 for mp4 in "$out"/*.mp4; do
   ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height:format=duration,size -of compact "$mp4"
   test "$(stat -c %s "$mp4")" -lt 15728640
