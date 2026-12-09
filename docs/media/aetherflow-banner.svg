@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="200" viewBox="0 0 960 200" role="img" aria-labelledby="title desc">
+  <title id="title">AetherFlow</title>
+  <desc id="desc">Create, check, and reuse AI-generated tools.</desc>
+  <rect x="1" y="1" width="958" height="198" rx="20" fill="#121820" stroke="#30404b" stroke-width="2"/>
+  <path d="M40 51h880" stroke="#293841"/>
+  <circle cx="43" cy="28" r="4" fill="#7bccbc"/>
+  <circle cx="58" cy="28" r="4" fill="#42535d"/>
+  <circle cx="73" cy="28" r="4" fill="#42535d"/>
+  <g font-family="monospace">
+    <text x="46" y="114" font-size="52" font-weight="700" fill="#eef5f4"><tspan fill="#80d6c3">›</tspan> AetherFlow</text>
+    <text x="50" y="153" font-size="20" fill="#b6c6ce">Create, check, and reuse AI-generated tools.</text>
+    <text x="910" y="31" font-size="13" text-anchor="end" fill="#8cabb3">CLI + TYPESCRIPT SDK</text>
+  </g>
+</svg>

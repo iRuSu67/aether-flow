@@ -1,11 +1,27 @@
 # AetherFlow
 
+<img src="docs/media/aetherflow-banner.svg" alt="AetherFlow: create, check, and reuse AI-generated tools" width="960">
+
 [![CI](https://github.com/iRuSu67/aether-flow/actions/workflows/ci.yml/badge.svg)](https://github.com/iRuSu67/aether-flow/actions)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-blue.svg)](LICENSE)
 
-AetherFlow is a TypeScript runtime for testing a practical question: **when does giving a language model executable tools improve its answers?** It runs generated JavaScript in Docker, returns execution errors to the model for repair, and can reuse a successful tool on related inputs.
+**Make a tool once. Run it again without asking AI.**
 
-In a single-model benchmark covering 15 tasks, direct answers passed **36 of 45 trials**. Generated code with retries passed **41 of 45**. Two sequence-alignment tasks accounted for the entire gain. The repository includes the [per-task results](#what-this-does-and-doesnt-show), [raw run data](eval/results/2026-10-30.json), and [deterministic checkers](packages/eval/src/tasks/checkers).
+AetherFlow is a CLI and TypeScript SDK for turning a plain-English request into a reusable JavaScript tool. A model writes the code, AetherFlow runs it in Docker and checks it against an example you supply, and you save the working version for your app to use later.
+
+## See it in the terminal
+
+<img src="docs/media/aetherflow-cli.gif" alt="Live AetherFlow terminal recording: open help, create an add tool, verify 2 + 3 = 5, edit it, and save the revision" width="940">
+
+*Real recording with a local Ollama model and Docker, edited for length. The addition example is intentionally simple: you can see what the AI wrote, what AetherFlow checked, and what got saved.*
+
+## Why use it?
+
+Say you get a CSV every Friday with duplicate emails. The first time, ask AetherFlow to make a tool that keeps one record per email. Give it a small example with duplicates and the output you expect. Save the tool once it passes. Next Friday, your app loads the saved tool by name and runs it on the new file. **No CLI and no model call that time.** You’ll still need to handle reading and writing the file in your app.
+
+If you only need a one-off function, asking a coding assistant is simpler. AetherFlow is for the part after the answer: run it, check it, retry on failure, and keep it for reuse. A passing check proves that example, not every possible input.
+
+[Try the CLI](#start-here) · [Load a saved tool from code](#use-a-saved-tool-by-name) · [Read the benchmark](#benchmark)
 
 ## Start here
 
@@ -83,8 +99,14 @@ import { AetherKernel } from '@aether-flow/core';
 
 const aether = new AetherKernel({ provider: 'mock' });
 const add = await aether.loadTool('add');
-console.log(await add({ input: { a: 2, b: 3 } })); // expected: 5
+try {
+  console.log(await add({ input: { a: 4, b: 7 } })); // 11
+} finally {
+  await aether.stop();
+}
 ```
+
+Once the tool is saved, you don’t reopen the CLI to reuse it. In the example above, the mock provider setting prevents model calls; the saved tool is real JavaScript and still runs in Docker.
 
 The library lives in `.aetherflow/tools` under the working directory at kernel startup. Pass `projectRoot` to the kernel if the app starts elsewhere. Loading reads a data record and checks the source with the AST verifier. Only calling the returned function executes the code, inside Docker. Neither step needs a model key.
 
@@ -238,6 +260,8 @@ To verify the real Docker sandbox with deterministic candidates, run `npm run sm
 For an explicitly authorized live run, start Docker, verify `docker info` works, and allow access to the pinned sandbox image (or pre-pull the digest in the CI workflow). Configure the provider **in the shell**: for local Ollama set `PROVIDER=ollama`, `OLLAMA_BASE_URL`, and `OLLAMA_MODEL` to an installed model. For a hosted provider set `PROVIDER`, its matching API key and model, and authorize the generation costs first. Run `npm run smoke:release -- --live` from the built checkout. Live mode requires Docker and uses the actual provider without fixture preloads. The smoke test leaves existing project tools untouched.
 
 ## Benchmark
+
+The research question behind AetherFlow: **when does executable code improve a language model’s answers?** In the single-model benchmark, direct answers passed 36 of 45 trials; generated code with retries passed 41 of 45. Two sequence-alignment tasks accounted for the entire gain. See the [raw run data](eval/results/2026-10-30.json) and [deterministic checkers](packages/eval/src/tasks/checkers).
 
 I ran the loop on `gemini-3.5-flash-lite` (free tier): 15 tasks in 5 families, 3 runs per task, 225 runs total, 0 provider errors. Every task has a deterministic checker, no LLM judge. The conditions:
 
