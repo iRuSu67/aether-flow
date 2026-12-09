@@ -4,6 +4,7 @@
   "description": "Evaluation and benchmarking harness for verified sandbox and dynamic tool synthesis",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "files": ["dist"],
   "type": "module",
   "scripts": {
     "build": "tsc",
