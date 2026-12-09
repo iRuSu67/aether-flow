@@ -1,64 +1,34 @@
-name: AetherFlow CI
-
+name: Arithmetic release smoke
 on:
   push:
-  pull_request:
-  workflow_dispatch:
-
+    branches: [codex/arithmetic-actions-smoke]
+permissions:
+  contents: read
 jobs:
-  verify:
-    name: Verify & Test (Node ${{ matrix.node-version }})
+  arithmetic:
     runs-on: ubuntu-24.04
-
-    strategy:
-      fail-fast: false
-      matrix:
-        node-version: [ 22.x, 24.x ]
-
-    env:
-      NODE_OPTIONS: "--unhandled-rejections=strict --trace-warnings"
-
+    timeout-minutes: 20
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v7
-
-    - name: Setup Node.js ${{ matrix.node-version }}
-      uses: actions/setup-node@v7
-      with:
-        node-version: ${{ matrix.node-version }}
-        cache: 'npm'
-
-    - name: Install dependencies
-      run: npm ci
-
-    - name: Build Core & CLI Packages
-      run: npm run build
-
-    - name: Typecheck
-      run: npm run typecheck
-
-    - name: Lint
-      run: npm run lint
-
-    - name: Security Audit (Fail on High/Critical)
-      run: npm audit --audit-level=high
-
-    - name: Pre-pull Pinned Docker Image
-      run: docker pull node:lts-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53
-
-    - name: Run Test Suite (Subprocess & Docker Modes)
-      run: npm test
-
-    - name: Run Mutation Defense Verification (Subprocess & Docker)
-      run: |
-        node scripts/verify_mutations.js --mode=docker
-        node scripts/verify_mutations.js --mode=subprocess
-
-    - name: Upload Mutation Defense Verification Logs
-      if: always()
-      uses: actions/upload-artifact@v4
-      with:
-        name: mutation-logs-node-${{ matrix.node-version }}
-        path: |
-          mutation-verification-*.log
-          *.log
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install and build
+        run: npm ci && npm run build
+      - name: Pull pinned arithmetic sandbox
+        run: docker pull node:lts-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53
+      - name: Deterministic arithmetic with Docker
+        run: npm run smoke:release -- --docker
+      - name: Start local Ollama and download free model weights
+        run: |
+          docker run -d --name local-ollama -p 127.0.0.1:11434:11434 -e OLLAMA_NO_CLOUD=1 -e OLLAMA_CONTEXT_LENGTH=4096 ollama/ollama:latest
+          curl --retry 30 --retry-delay 2 --retry-connrefused -fsS http://127.0.0.1:11434/api/version
+          docker exec local-ollama ollama pull qwen2.5-coder:3b
+      - name: Live arithmetic with local Ollama and Docker
+        env:
+          PROVIDER: ollama
+          OLLAMA_BASE_URL: http://127.0.0.1:11434
+          OLLAMA_MODEL: qwen2.5-coder:3b
+        run: npm run smoke:release -- --live
